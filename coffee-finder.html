@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Coffee Finder — Happy Monk | Find your coffee in five questions</title>
+    <meta
+      name="description"
+      content="Tell us how you drink it at home. We'll match you to a Happy Monk coffee blend, chicory level, format, and pack size — and show you how to brew it."
+    />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" type="image/png" href="/img/logo.png" />
+    <link rel="stylesheet" href="/assets/monk-CVm0Z4hC.css" />
+    <link rel="stylesheet" href="/css/ecommerce.css" />
+    <link rel="stylesheet" href="/css/coffee-finder.css" />
+  </head>
+  <body class="editorial-white-page coffee-finder-page">
+    <a class="skip-link" href="#cf-main">Skip to content</a>
+
+    <!-- ============ EDITORIAL WHITE HEADER ============ -->
+    <header class="ed-header" id="ed-header">
+      <div class="wrap ed-header-inner">
+        <a href="/" class="brand ed-brand" data-return-home aria-label="Happy Monk — home">
+          <span class="brand-mark ed-brand-mark">
+            <img src="/img/logo.png" alt="Happy Monk" style="width:100%;height:100%;object-fit:cover;" />
+          </span>
+          <span class="brand-name">Happy Monk</span>
+        </a>
+        <nav aria-label="Primary">
+          <ul class="ed-nav-links">
+            <li><a href="/shop">Shop the range</a></li>
+            <li><a href="/coffee-finder" class="is-current" aria-current="page">Coffee Finder</a></li>
+            <li><a href="/our-story">Our story</a></li>
+            <li><a href="/#pure" data-return-home>What pure means</a></li>
+            <li><a href="/#faq" data-return-home>FAQ</a></li>
+          </ul>
+        </nav>
+        <button
+          class="ed-menu-btn"
+          id="ed-menu-btn"
+          aria-expanded="false"
+          aria-controls="ed-mobile-menu"
+          aria-label="Open menu"
+        >
+          <span></span><span></span>
+        </button>
+      </div>
+    </header>
+
+    <div class="ed-mobile-menu" id="ed-mobile-menu" aria-hidden="true">
+      <ul>
+        <li><a href="/shop"><span>Shop the range</span></a></li>
+        <li><a href="/coffee-finder"><span>Coffee Finder</span></a></li>
+        <li><a href="/our-story"><span>Our story</span></a></li>
+        <li><a href="/#pure" data-return-home><span>What pure means</span></a></li>
+        <li><a href="/#faq" data-return-home><span>FAQ</span></a></li>
+      </ul>
+      <p class="mobile-menu-foot">Pure enough to make a monk happy.</p>
+    </div>
+
+    <main id="cf-main" class="cf-main">
+      <div class="wrap">
+        <div class="cf-stage" id="cf-app-root" aria-live="polite">
+          <div class="cf-loading-card">
+            <p class="cf-intro-eyebrow">HAPPY MONK COFFEE FINDER</p>
+            <p style="font-family:var(--hm-serif);font-size:28px;">Preparing your coffee guide…</p>
+            <div class="cf-loading-bar"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <div class="wrap"><hr class="ed-divider" /></div>
+
+    <!-- ============ FOOTER ============ -->
+    <footer class="story-footer" id="cf-footer">
+      <div class="wrap">
+        <div class="story-footer-grid">
+          <div class="story-footer-brand">
+            <a href="/" class="brand story-brand" data-return-home aria-label="Happy Monk — home">
+              <span class="brand-mark story-brand-mark">
+                <img src="/img/logo.png" alt="Happy Monk" style="width:100%;height:100%;object-fit:cover;" />
+              </span>
+              <span class="brand-name">Happy Monk</span>
+            </a>
+            <p class="story-footer-desc">
+              You won’t find ‘authentic’ or ‘premium’ on our packs unless we can show you the reason next to it.
+            </p>
+          </div>
+
+          <ul class="story-footer-links">
+            <li><a href="/shop" class="link">Shop the range</a></li>
+            <li><a href="/coffee-finder" class="link">Coffee Finder</a></li>
+            <li><a href="/our-story" class="link">Our story</a></li>
+            <li><a href="/account" class="link">My Account</a></li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="/js/storefront.js"></script>
+    <script type="module" src="/js/coffee-finder.js"></script>
+  </body>
+</html>

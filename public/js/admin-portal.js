@@ -1517,6 +1517,227 @@ async function initAdminDashboardApp() {
     });
   }
 
+  /* ----------------------------------------------------------------
+     SECTION 6B: COFFEE FINDER MAPPINGS & QUIZ LOGS
+     ---------------------------------------------------------------- */
+  async function renderRecommendationsSection() {
+    sectionTitleEl.textContent = 'Coffee Finder — Mappings & Quiz Logs';
+    const [res, coffeeMod] = await Promise.all([
+      adminApi('/api/admin/recommendations?category=coffee'),
+      import('/js/recommendations/coffee.js'),
+    ]);
+    const coffeeConfig = coffeeMod.COFFEE_RECOMMENDATION_CONFIG;
+    const dbMappings = res.mappings || {};
+    const catalogProducts = res.products || [];
+    const logs = res.logs || [];
+    const breakdown = res.profileBreakdown || [];
+
+    const slots = [];
+    for (const profile of coffeeConfig.profiles) {
+      for (const formatId of ['powder', 'beans']) {
+        const key = `${profile.id}:${formatId}`;
+        const base =
+          (coffeeConfig.productMappings[profile.id] &&
+            coffeeConfig.productMappings[profile.id][formatId]) ||
+          {};
+        const override = dbMappings[key] || {};
+        const productSlug =
+          override.productSlug !== undefined
+            ? override.productSlug
+            : base.productSlug ?? '';
+        const sku =
+          override.sku !== undefined ? override.sku : base.sku || '';
+        const isMapped = Boolean(
+          productSlug && catalogProducts.some((p) => p.slug === productSlug)
+        );
+        slots.push({
+          key,
+          profileId: profile.id,
+          profileName: profile.name,
+          formatId,
+          formatLabel: formatId === 'beans' ? 'Whole beans' : 'Filter powder',
+          supplierName: override.supplierName || base.supplierName || '',
+          defaultPurity:
+            formatId === 'beans'
+              ? 'None (Beans)'
+              : coffeeConfig.purities[profile.defaults.purity]?.label || '—',
+          productSlug: productSlug || '',
+          sku,
+          isMapped,
+        });
+      }
+    }
+
+    const unconfiguredCount = slots.filter((s) => !s.isMapped).length;
+
+    contentEl.innerHTML = `
+      ${
+        unconfiguredCount > 0
+          ? `<div class="hm-alert is-error" style="margin-bottom:20px;">
+               <strong>Admin Setup Flagged:</strong> ${unconfiguredCount} of ${slots.length} Coffee Finder supplier slots are not yet mapped to an active Happy Monk product. Unmapped slots will not be listed as purchasable until configured below.
+             </div>`
+          : ''
+      }
+
+      <div class="hm-table-card">
+        <div class="hm-table-header">
+          <div>
+            <h2 class="hm-table-title">Coffee Product Mapping Configuration</h2>
+            <p style="font-size:13px;color:#555;margin-top:4px;">Map Madras Coffee supplier blends to live Happy Monk storefront products and confirmed SKUs. Multiple profiles may share one SKU.</p>
+          </div>
+          <button type="button" class="hm-btn-primary" id="hm-save-rec-mappings-btn" style="height:40px;min-width:170px;padding:0 18px;font-size:12px;">
+            Save All Mappings
+          </button>
+        </div>
+
+        <div id="hm-rec-map-alert" style="display:none;margin:16px 24px 0;"></div>
+
+        <div class="hm-table-wrap">
+          <table class="hm-table">
+            <thead>
+              <tr>
+                <th>Profile</th>
+                <th>Format</th>
+                <th>Supplier Product</th>
+                <th>Default Purity</th>
+                <th>Mapped Happy Monk Product</th>
+                <th>Confirmed SKU</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${slots
+                .map(
+                  (s) => `
+                <tr data-rec-slot="${s.key}">
+                  <td><strong>${s.profileId}</strong><div style="font-size:11.5px;color:#666;">${s.profileName}</div></td>
+                  <td>${s.formatLabel}</td>
+                  <td>${s.supplierName}</td>
+                  <td>${s.defaultPurity}</td>
+                  <td>
+                    <select class="hm-select" style="height:36px;min-width:190px;" data-slot-slug="${s.key}">
+                      <option value="">— Needs Admin Setup —</option>
+                      ${catalogProducts
+                        .map(
+                          (p) =>
+                            `<option value="${p.slug}" ${
+                              s.productSlug === p.slug ? 'selected' : ''
+                            }>${p.name} ($${Number(p.price).toFixed(2)})</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </td>
+                  <td>
+                    <input type="text" class="hm-input" style="height:36px;min-width:140px;" data-slot-sku="${s.key}" value="${s.sku}" placeholder="Pending SKU" />
+                  </td>
+                  <td>
+                    ${statusBadgeHtml(s.isMapped ? 'Available' : 'Out of Stock')}
+                  </td>
+                </tr>
+              `
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Profile Distribution & Recent Quiz Logs -->
+      <div class="hm-table-card">
+        <div class="hm-table-header">
+          <div>
+            <h2 class="hm-table-title">Coffee Finder Quiz Submissions (${logs.length})</h2>
+            <p style="font-size:13px;color:#555;margin-top:4px;">
+              ${
+                breakdown.length > 0
+                  ? breakdown.map((b) => `<strong>${b.profile}</strong>: ${b.count}`).join(' · ')
+                  : 'No quiz submissions logged yet.'
+              }
+            </p>
+          </div>
+        </div>
+        <div class="hm-table-wrap">
+          <table class="hm-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>User / Session</th>
+                <th>Winning Profile</th>
+                <th>Recommended Product</th>
+                <th>Purity</th>
+                <th>Format</th>
+                <th>Pack Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                logs.length === 0
+                  ? `<tr><td colspan="7" style="text-align:center;padding:28px;color:#666;">Customer and guest quiz answers will appear here automatically.</td></tr>`
+                  : logs
+                      .map(
+                        (l) => `
+                    <tr>
+                      <td style="font-size:12px;">${formatDate(l.createdAt)}</td>
+                      <td style="font-size:12.5px;">${
+                        l.customerName
+                          ? `<strong>${l.customerName}</strong><div style="color:#666;">${l.customerEmail}</div>`
+                          : `<span style="color:#666;">Guest (${l.sessionKey})</span>`
+                      }</td>
+                      <td><strong>${l.winningProfile}</strong></td>
+                      <td>${l.recommendedProductName || '—'}</td>
+                      <td>${l.purity || 'None (Beans)'}</td>
+                      <td>${l.format}</td>
+                      <td>${l.packSize}</td>
+                    </tr>
+                  `
+                      )
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    const saveBtn = document.getElementById('hm-save-rec-mappings-btn');
+    const mapAlert = document.getElementById('hm-rec-map-alert');
+    saveBtn.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving...';
+      const updatedMappings = {};
+      slots.forEach((s) => {
+        const slugSel = contentEl.querySelector(`[data-slot-slug="${s.key}"]`);
+        const skuIn = contentEl.querySelector(`[data-slot-sku="${s.key}"]`);
+        updatedMappings[s.key] = {
+          supplierName: s.supplierName,
+          productSlug: slugSel && slugSel.value ? slugSel.value : null,
+          sku: skuIn ? skuIn.value.trim() : '',
+        };
+      });
+
+      try {
+        await adminApi('/api/admin/recommendations/mappings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            category: 'coffee',
+            mappings: updatedMappings,
+          }),
+        });
+        mapAlert.style.display = 'block';
+        mapAlert.className = 'hm-alert is-success';
+        mapAlert.textContent =
+          'Coffee Finder product mappings saved to database.';
+        setTimeout(() => renderRecommendationsSection(), 600);
+      } catch (err) {
+        mapAlert.style.display = 'block';
+        mapAlert.className = 'hm-alert is-error';
+        mapAlert.textContent = err.message;
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save All Mappings';
+      }
+    });
+  }
+
   async function renderActiveSection(showLoading = false) {
     if (showLoading) {
       contentEl.innerHTML = `<div class="hm-table-card" style="padding:32px;">Loading ${activeSection}...</div>`;
@@ -1527,6 +1748,7 @@ async function initAdminDashboardApp() {
       else if (activeSection === 'products') await renderProductsSection();
       else if (activeSection === 'customers') await renderCustomersSection();
       else if (activeSection === 'inventory') await renderInventorySection();
+      else if (activeSection === 'recommendations') await renderRecommendationsSection();
       else if (activeSection === 'settings') await renderSettingsSection();
     } catch (err) {
       if (err.status === 401 || err.status === 403) {

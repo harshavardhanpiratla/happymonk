@@ -125,6 +125,7 @@ export const HM = {
         category: product.category,
         packSize,
         packSizes: product.packSizes || ['Standard'],
+        variantMeta: entry.variantMeta || {},
         unitPrice,
         quantity: qty,
         subtotal,
@@ -196,7 +197,7 @@ export const HM = {
     return this;
   },
 
-  async addToCart({ productId, slug, packSize, quantity = 1 }) {
+  async addToCart({ productId, slug, packSize, quantity = 1, variantMeta = null }) {
     const product =
       this.products.find(
         (p) => (productId && p.id === Number(productId)) || (slug && p.slug === slug)
@@ -219,6 +220,7 @@ export const HM = {
           slug: product.slug,
           packSize: chosenPack,
           quantity: qty,
+          variantMeta: variantMeta || undefined,
           mode: 'add',
         }),
       });
@@ -238,12 +240,14 @@ export const HM = {
       }
       if (idx !== -1) {
         raw[idx].quantity = currentQty + qty;
+        if (variantMeta) raw[idx].variantMeta = variantMeta;
       } else {
         raw.push({
           productId: product.id,
           slug: product.slug,
           packSize: chosenPack,
           quantity: qty,
+          variantMeta: variantMeta || {},
         });
       }
       this.setGuestCartRaw(raw);

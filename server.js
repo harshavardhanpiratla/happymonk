@@ -27,6 +27,7 @@ const CLEAN_ROUTE_MAP = {
   '/our-story': 'our-story.html',
   '/shop': 'shop.html',
   '/shop-the-range': 'shop.html',
+  '/coffee-finder': 'coffee-finder.html',
   '/product': 'product.html',
   '/signin': 'signin.html',
   '/login': 'signin.html',

@@ -6,6 +6,8 @@ import {
   withTransaction,
   getStoreSettings,
   updateStoreSettings,
+  getRecommendationMappings,
+  updateRecommendationMappings,
   formatProductRow,
 } from './db.js';
 
@@ -194,7 +196,7 @@ function computeTotals(db, subtotal) {
 function getCustomerCartDetails(db, customerId) {
   const rows = db
     .prepare(
-      `SELECT c.id as cart_id, c.product_id, c.pack_size, c.quantity, c.updated_at,
+      `SELECT c.id as cart_id, c.product_id, c.pack_size, c.quantity, c.variant_meta_json, c.updated_at,
               p.slug, p.name, p.category, p.price, p.image, p.image_alt,
               p.pack_sizes_json, p.stock, p.availability
        FROM carts c
@@ -209,6 +211,10 @@ function getCustomerCartDetails(db, customerId) {
     try {
       packSizes = JSON.parse(r.pack_sizes_json || '["250g"]');
     } catch (_) {}
+    let variantMeta = {};
+    try {
+      variantMeta = JSON.parse(r.variant_meta_json || '{}');
+    } catch (_) {}
     const unitPrice = roundCurrency(Number(r.price));
     const quantity = Number(r.quantity);
     const lineTotal = roundCurrency(unitPrice * quantity);
@@ -220,6 +226,7 @@ function getCustomerCartDetails(db, customerId) {
       category: r.category,
       packSize: r.pack_size || packSizes[0] || 'Standard',
       packSizes,
+      variantMeta,
       unitPrice,
       quantity,
       subtotal: lineTotal,
@@ -265,6 +272,9 @@ function mergeGuestCartIntoCustomer(db, customerId, guestItems, mode = 'max') {
       packSizes = JSON.parse(product.pack_sizes_json || '["250g"]');
     } catch (_) {}
     const packSize = g.packSize || packSizes[0] || 'Standard';
+    const variantMetaJson = JSON.stringify(
+      g.variantMeta && typeof g.variantMeta === 'object' ? g.variantMeta : {}
+    );
 
     const existing = db
       .prepare(
@@ -279,13 +289,13 @@ function mergeGuestCartIntoCustomer(db, customerId, guestItems, mode = 'max') {
           ? Math.min(maxAllowed, Number(existing.quantity) + qty)
           : Math.min(maxAllowed, Math.max(Number(existing.quantity), qty));
       db.prepare(
-        "UPDATE carts SET quantity = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(mergedQty, existing.id);
+        "UPDATE carts SET quantity = ?, variant_meta_json = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(mergedQty, variantMetaJson, existing.id);
     } else {
       const clamped = Math.min(maxAllowed, qty);
       db.prepare(
-        'INSERT INTO carts (customer_id, product_id, pack_size, quantity) VALUES (?, ?, ?, ?)'
-      ).run(customerId, product.id, packSize, clamped);
+        'INSERT INTO carts (customer_id, product_id, pack_size, quantity, variant_meta_json) VALUES (?, ?, ?, ?, ?)'
+      ).run(customerId, product.id, packSize, clamped, variantMetaJson);
     }
   }
 }
@@ -296,23 +306,30 @@ function hydrateOrder(db, orderRow) {
     .prepare(
       `SELECT id, order_id, product_id, product_slug, product_name_snapshot,
               product_image_snapshot, pack_size_snapshot, unit_price_snapshot,
-              quantity, subtotal
+              quantity, subtotal, variant_meta_json
        FROM order_items
        WHERE order_id = ?
        ORDER BY id ASC`
     )
     .all(orderRow.id)
-    .map((it) => ({
-      id: Number(it.id),
-      productId: Number(it.product_id),
-      slug: it.product_slug,
-      name: it.product_name_snapshot,
-      image: it.product_image_snapshot,
-      packSize: it.pack_size_snapshot,
-      unitPrice: Number(it.unit_price_snapshot),
-      quantity: Number(it.quantity),
-      subtotal: Number(it.subtotal),
-    }));
+    .map((it) => {
+      let variantMeta = {};
+      try {
+        variantMeta = JSON.parse(it.variant_meta_json || '{}');
+      } catch (_) {}
+      return {
+        id: Number(it.id),
+        productId: Number(it.product_id),
+        slug: it.product_slug,
+        name: it.product_name_snapshot,
+        image: it.product_image_snapshot,
+        packSize: it.pack_size_snapshot,
+        variantMeta,
+        unitPrice: Number(it.unit_price_snapshot),
+        quantity: Number(it.quantity),
+        subtotal: Number(it.subtotal),
+      };
+    });
 
   const address = db
     .prepare('SELECT * FROM shipping_addresses WHERE order_id = ?')
@@ -494,6 +511,110 @@ export async function handleApiRequest(req, res) {
         product: formatProductRow(row),
         settings: getStoreSettings(db),
       });
+    }
+
+    /* ==============================================================
+       RECOMMENDATION ENGINE CONFIG & ANSWER LOGGING (/api/recommendations/*)
+       ============================================================== */
+    if (
+      pathname.startsWith('/api/recommendations/') &&
+      pathname.endsWith('/config') &&
+      method === 'GET'
+    ) {
+      const category = decodeURIComponent(
+        pathname.slice('/api/recommendations/'.length, -'/config'.length)
+      )
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '');
+      const rows = db
+        .prepare(
+          "SELECT * FROM products WHERE availability != 'archived' ORDER BY number ASC, id ASC"
+        )
+        .all();
+      const mappings = getRecommendationMappings(db, category || 'coffee');
+      return sendJson(res, 200, {
+        category: category || 'coffee',
+        products: rows.map(formatProductRow),
+        mappings,
+      });
+    }
+
+    if (pathname === '/api/recommendations/log' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const user = getAuthenticatedUser(db, req, 'customer');
+      const cookies = parseCookies(req.headers.cookie || '');
+      let anonSession = cookies.hm_anon_session || String(body.sessionKey || '').trim();
+      let setAnonCookie = false;
+      if (!anonSession) {
+        anonSession = `anon-${randomBytes(12).toString('hex')}`;
+        setAnonCookie = true;
+      }
+
+      const category = String(body.category || 'coffee').trim().toLowerCase();
+      const winningProfile = String(body.winningProfile || '').trim();
+      if (!winningProfile) {
+        return sendJson(res, 400, { error: 'winningProfile is required.' });
+      }
+
+      const answersJson = JSON.stringify(body.answers || {});
+      const scoresJson = JSON.stringify(body.scores || {});
+      const recommendedProductName = String(body.recommendedProductName || '').trim();
+      const recommendedProductId = body.recommendedProductId
+        ? Number(body.recommendedProductId)
+        : null;
+      const recommendedSku = String(body.recommendedSku || '').trim();
+      const purity =
+        body.purity !== undefined && body.purity !== null
+          ? String(body.purity).trim()
+          : null;
+      const format = String(body.format || '').trim();
+      const brewMethod = String(body.brewMethod || '').trim();
+      const packSize = String(body.packSize || '').trim();
+
+      const info = db
+        .prepare(
+          `INSERT INTO recommendation_logs (
+            category, customer_id, session_key, answers_json, scores_json,
+            winning_profile, recommended_product_name, recommended_product_id,
+            recommended_sku, purity, format, brew_method, pack_size
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          category,
+          user ? user.id : null,
+          user ? `cust-${user.id}` : anonSession,
+          answersJson,
+          scoresJson,
+          winningProfile,
+          recommendedProductName,
+          recommendedProductId,
+          recommendedSku,
+          purity,
+          format,
+          brewMethod,
+          packSize
+        );
+
+      const extraHeaders = setAnonCookie
+        ? {
+            'Set-Cookie': buildCookie(
+              'hm_anon_session',
+              anonSession,
+              30 * 24 * 3600
+            ),
+          }
+        : {};
+
+      return sendJson(
+        res,
+        201,
+        {
+          id: Number(info.lastInsertRowid),
+          sessionKey: user ? `cust-${user.id}` : anonSession,
+          loggedAt: new Date().toISOString(),
+        },
+        extraHeaders
+      );
     }
 
     /* ==============================================================
@@ -871,14 +992,26 @@ export async function handleApiRequest(req, res) {
         });
       }
 
+      const variantMetaJson = JSON.stringify(
+        body.variantMeta && typeof body.variantMeta === 'object'
+          ? body.variantMeta
+          : {}
+      );
+
       if (existing) {
-        db.prepare(
-          "UPDATE carts SET quantity = ?, updated_at = datetime('now') WHERE id = ?"
-        ).run(newQty, existing.id);
+        if (body.variantMeta && typeof body.variantMeta === 'object') {
+          db.prepare(
+            "UPDATE carts SET quantity = ?, variant_meta_json = ?, updated_at = datetime('now') WHERE id = ?"
+          ).run(newQty, variantMetaJson, existing.id);
+        } else {
+          db.prepare(
+            "UPDATE carts SET quantity = ?, updated_at = datetime('now') WHERE id = ?"
+          ).run(newQty, existing.id);
+        }
       } else {
         db.prepare(
-          'INSERT INTO carts (customer_id, product_id, pack_size, quantity) VALUES (?, ?, ?, ?)'
-        ).run(user.id, product.id, packSize, newQty);
+          'INSERT INTO carts (customer_id, product_id, pack_size, quantity, variant_meta_json) VALUES (?, ?, ?, ?, ?)'
+        ).run(user.id, product.id, packSize, newQty, variantMetaJson);
       }
 
       return sendJson(res, 200, getCustomerCartDetails(db, user.id));
@@ -1050,6 +1183,7 @@ export async function handleApiRequest(req, res) {
               nameSnapshot: productRow.name,
               imageSnapshot: productRow.image,
               packSizeSnapshot: item.packSize,
+              variantMetaJson: JSON.stringify(item.variantMeta || {}),
               unitPriceSnapshot: unitPrice,
               quantity: item.quantity,
               subtotal: lineSubtotal,
@@ -1103,8 +1237,8 @@ export async function handleApiRequest(req, res) {
             INSERT INTO order_items (
               order_id, product_id, product_slug, product_name_snapshot,
               product_image_snapshot, pack_size_snapshot, unit_price_snapshot,
-              quantity, subtotal
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              quantity, subtotal, variant_meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
           for (const vi of verifiedItems) {
             insertItem.run(
@@ -1116,7 +1250,8 @@ export async function handleApiRequest(req, res) {
               vi.packSizeSnapshot,
               vi.unitPriceSnapshot,
               vi.quantity,
-              vi.subtotal
+              vi.subtotal,
+              vi.variantMetaJson
             );
           }
 
@@ -2252,6 +2387,93 @@ export async function handleApiRequest(req, res) {
         const updated = updateStoreSettings(db, patch);
         logAudit(db, admin, 'UPDATE_STORE_SETTINGS', 'settings', 'config', patch);
         return sendJson(res, 200, { settings: updated });
+      }
+
+      // 7. Admin Recommendation Engine Mappings & Quiz Logs (/api/admin/recommendations)
+      if (pathname === '/api/admin/recommendations' && method === 'GET') {
+        const category = (urlObj.searchParams.get('category') || 'coffee')
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '');
+        const mappings = getRecommendationMappings(db, category);
+        const products = db
+          .prepare(
+            "SELECT * FROM products WHERE availability != 'archived' ORDER BY number ASC, id ASC"
+          )
+          .all()
+          .map(formatProductRow);
+        const logs = db
+          .prepare(
+            `SELECT r.*, u.name as customer_name, u.email as customer_email
+             FROM recommendation_logs r
+             LEFT JOIN users u ON u.id = r.customer_id
+             WHERE r.category = ?
+             ORDER BY r.id DESC
+             LIMIT 100`
+          )
+          .all(category)
+          .map((row) => ({
+            id: Number(row.id),
+            category: row.category,
+            customerId: row.customer_id ? Number(row.customer_id) : null,
+            customerName: row.customer_name || null,
+            customerEmail: row.customer_email || null,
+            sessionKey: row.session_key,
+            answers: JSON.parse(row.answers_json || '{}'),
+            scores: JSON.parse(row.scores_json || '{}'),
+            winningProfile: row.winning_profile,
+            recommendedProductName: row.recommended_product_name,
+            recommendedProductId: row.recommended_product_id
+              ? Number(row.recommended_product_id)
+              : null,
+            recommendedSku: row.recommended_sku,
+            purity: row.purity,
+            format: row.format,
+            brewMethod: row.brew_method,
+            packSize: row.pack_size,
+            createdAt: row.created_at,
+          }));
+
+        const profileBreakdown = db
+          .prepare(
+            `SELECT winning_profile, COUNT(*) as count
+             FROM recommendation_logs
+             WHERE category = ?
+             GROUP BY winning_profile
+             ORDER BY count DESC`
+          )
+          .all(category)
+          .map((r) => ({
+            profile: r.winning_profile,
+            count: Number(r.count),
+          }));
+
+        return sendJson(res, 200, {
+          category,
+          mappings,
+          products,
+          logs,
+          profileBreakdown,
+          totalSubmissions: logs.length,
+        });
+      }
+
+      if (pathname === '/api/admin/recommendations/mappings' && method === 'PUT') {
+        const body = await readJsonBody(req);
+        const category = String(body.category || 'coffee')
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '');
+        const mappings =
+          body.mappings && typeof body.mappings === 'object' ? body.mappings : {};
+        const saved = updateRecommendationMappings(db, category, mappings);
+        logAudit(
+          db,
+          admin,
+          'UPDATE_RECOMMENDATION_MAPPINGS',
+          'recommendations',
+          category,
+          { slotsUpdated: Object.keys(saved).length }
+        );
+        return sendJson(res, 200, { category, mappings: saved });
       }
     }
 

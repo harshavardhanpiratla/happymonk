@@ -370,7 +370,39 @@ function initSchema(db) {
       value_json TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS recommendation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL DEFAULT 'coffee',
+      customer_id INTEGER,
+      session_key TEXT NOT NULL DEFAULT '',
+      answers_json TEXT NOT NULL DEFAULT '{}',
+      scores_json TEXT NOT NULL DEFAULT '{}',
+      winning_profile TEXT NOT NULL,
+      recommended_product_name TEXT NOT NULL DEFAULT '',
+      recommended_product_id INTEGER,
+      recommended_sku TEXT NOT NULL DEFAULT '',
+      purity TEXT,
+      format TEXT NOT NULL DEFAULT '',
+      brew_method TEXT NOT NULL DEFAULT '',
+      pack_size TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (customer_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rec_logs_category ON recommendation_logs(category);
+    CREATE INDEX IF NOT EXISTS idx_rec_logs_customer ON recommendation_logs(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_rec_logs_created ON recommendation_logs(created_at);
   `);
+
+  // Safe schema migrations for existing SQLite databases
+  const ensureColumn = (table, col, def) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!cols.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def};`);
+    }
+  };
+  ensureColumn('carts', 'variant_meta_json', "TEXT NOT NULL DEFAULT '{}'");
+  ensureColumn('order_items', 'variant_meta_json', "TEXT NOT NULL DEFAULT '{}'");
 }
 
 function seedInitialData(db) {
@@ -487,6 +519,29 @@ export function updateStoreSettings(db, patch) {
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
   ).run(JSON.stringify(updated));
   return updated;
+}
+
+export function getRecommendationMappings(db, category = 'coffee') {
+  const key = `recommendation_mappings_${category}`;
+  const row = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get(key);
+  if (!row) return {};
+  try {
+    return JSON.parse(row.value_json) || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+export function updateRecommendationMappings(db, category = 'coffee', mappings = {}) {
+  const key = `recommendation_mappings_${category}`;
+  db.prepare(
+    `INSERT INTO store_settings (key, value_json, updated_at)
+     VALUES (?, ?, datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
+  ).run(key, JSON.stringify(mappings));
+  return mappings;
 }
 
 export function formatProductRow(row) {

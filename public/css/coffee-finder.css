@@ -1,0 +1,524 @@
+/* ==========================================================================
+   HAPPY MONK — COFFEE FINDER RECOMMENDATION ENGINE (EDITORIAL B&W)
+   ========================================================================== */
+
+.cf-main {
+  min-height: calc(100vh - 150px);
+  padding: clamp(32px, 5vw, 72px) 0 clamp(72px, 9vw, 132px);
+}
+
+.cf-stage {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+/* ---------- Screen Transitions ---------- */
+.cf-screen {
+  animation: cfFadeSlideIn 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes cfFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- Intro Screen ---------- */
+.cf-intro-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: clamp(36px, 6vw, 84px);
+  align-items: center;
+  padding: clamp(20px, 3vw, 40px) 0;
+}
+
+.cf-intro-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #000000;
+  margin-bottom: 20px;
+}
+
+.cf-intro-title {
+  font-family: var(--hm-serif);
+  font-weight: 400;
+  font-size: clamp(46px, 6.2vw, 88px);
+  line-height: 0.96;
+  letter-spacing: -0.03em;
+  color: #000000;
+  margin-bottom: 26px;
+}
+
+.cf-intro-sub {
+  font-size: clamp(16px, 1.3vw, 19px);
+  line-height: 1.6;
+  color: #262626;
+  max-width: 48ch;
+  margin-bottom: 36px;
+}
+
+.cf-intro-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin-top: 32px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(0, 0, 0, 0.16);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #444444;
+}
+
+.cf-intro-media {
+  border: 1px solid #000000;
+  background: #111111;
+  aspect-ratio: 4 / 5;
+  overflow: hidden;
+  position: relative;
+}
+
+.cf-intro-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cf-start-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-width: 210px;
+  height: 56px;
+  padding: 0 34px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  background: #000000;
+  color: #ffffff;
+  border: 1px solid #000000;
+  cursor: pointer;
+  transition: background 0.25s ease, color 0.25s ease, transform 0.2s ease;
+}
+
+.cf-start-btn:hover {
+  background: #ffffff;
+  color: #000000;
+}
+
+/* ---------- Question Screen ---------- */
+.cf-quiz-card {
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.cf-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #000000;
+}
+
+.cf-progress-track {
+  width: 100%;
+  height: 2px;
+  background: rgba(0, 0, 0, 0.14);
+  margin-bottom: clamp(36px, 5vw, 56px);
+  overflow: hidden;
+}
+
+.cf-progress-fill {
+  height: 100%;
+  background: #000000;
+  transition: width 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cf-question-title {
+  font-family: var(--hm-serif);
+  font-weight: 400;
+  font-size: clamp(32px, 4.4vw, 56px);
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+  color: #000000;
+  margin-bottom: 18px;
+}
+
+.cf-question-helper {
+  font-size: 15px;
+  line-height: 1.6;
+  color: #333333;
+  padding: 14px 18px;
+  border-left: 2px solid #000000;
+  background: #f8f8f8;
+  margin-bottom: 28px;
+  max-width: 60ch;
+}
+
+.cf-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 28px 0 36px;
+}
+
+.cf-option-card {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: 36px 1fr 24px;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid rgba(0, 0, 0, 0.32);
+  background: #ffffff;
+  color: #000000;
+  cursor: pointer;
+  transition: border-color 0.22s ease, background 0.22s ease, color 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cf-option-card:hover {
+  border-color: #000000;
+  transform: translateX(4px);
+}
+
+.cf-option-card.is-selected {
+  border-color: #000000;
+  background: #000000;
+  color: #ffffff;
+  transform: translateX(4px);
+}
+
+.cf-option-idx {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  opacity: 0.65;
+}
+
+.cf-option-label {
+  font-size: clamp(15.5px, 1.2vw, 17px);
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.cf-option-check {
+  width: 20px;
+  height: 20px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  transition: transform 0.2s ease;
+}
+
+.cf-option-card.is-selected .cf-option-check {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.cf-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.cf-validation-msg {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hm-red);
+  margin-bottom: 14px;
+}
+
+/* ---------- Loading Transition Screen ---------- */
+.cf-loading-card {
+  max-width: 560px;
+  margin: 80px auto;
+  text-align: center;
+  padding: 48px 24px;
+  border: 1px solid #000000;
+  background: #ffffff;
+}
+
+.cf-loading-bar {
+  width: 100%;
+  height: 2px;
+  background: #e5e5e5;
+  margin: 28px 0 18px;
+  overflow: hidden;
+  position: relative;
+}
+
+.cf-loading-bar::after {
+  content: '';
+  position: absolute;
+  left: -40%;
+  top: 0;
+  height: 100%;
+  width: 45%;
+  background: #000000;
+  animation: cfLoadSweep 0.9s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+@keyframes cfLoadSweep {
+  0% {
+    left: -45%;
+  }
+  100% {
+    left: 105%;
+  }
+}
+
+/* ---------- Result Screen ---------- */
+.cf-result-wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+.cf-result-header {
+  padding-bottom: 28px;
+  margin-bottom: 36px;
+  border-bottom: 1px solid #000000;
+}
+
+.cf-result-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+
+.cf-result-title {
+  font-family: var(--hm-serif);
+  font-weight: 400;
+  font-size: clamp(38px, 5.4vw, 72px);
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+  color: #000000;
+  margin-bottom: 14px;
+}
+
+.cf-result-product-name {
+  font-family: var(--hm-serif-alt);
+  font-size: clamp(24px, 2.8vw, 38px);
+  line-height: 1.15;
+  color: #1c1c1c;
+}
+
+.cf-result-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.1fr;
+  gap: clamp(32px, 5vw, 68px);
+  align-items: start;
+}
+
+.cf-result-media-frame {
+  border: 1px solid #000000;
+  background: #111111;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+
+.cf-result-media-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cf-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+
+.cf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid #000000;
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #000000;
+}
+
+.cf-chip.is-solid {
+  background: #000000;
+  color: #ffffff;
+}
+
+.cf-chip-k {
+  opacity: 0.65;
+  font-weight: 500;
+}
+
+.cf-section-block {
+  padding: 22px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.16);
+}
+
+.cf-section-block:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cf-block-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #000000;
+  margin-bottom: 10px;
+}
+
+.cf-block-copy {
+  font-size: 16px;
+  line-height: 1.65;
+  color: #1a1a1a;
+}
+
+.cf-note-box {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1px solid #000000;
+  background: #f8f8f8;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #111111;
+}
+
+.cf-also-try-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid #000000;
+  background: #fafafa;
+}
+
+.cf-price-availability-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 1px solid #000000;
+  background: #ffffff;
+  margin-bottom: 16px;
+}
+
+.cf-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.cf-config-notice {
+  padding: 16px 18px;
+  border: 1px solid #000000;
+  background: #f8f8f8;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #222222;
+  margin-bottom: 14px;
+}
+
+.cf-storage-bar {
+  margin-top: 32px;
+  padding: 18px 22px;
+  border-top: 1px solid #000000;
+  border-bottom: 1px solid #000000;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 14.5px;
+  color: #222222;
+}
+
+/* ---------- Storefront Entry Banner (Homepage & Shop) ---------- */
+.hm-finder-banner {
+  margin-top: clamp(44px, 5vw, 68px);
+  padding: clamp(26px, 3.5vw, 44px);
+  border: 1px solid currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.hm-finder-banner-title {
+  font-family: var(--hm-serif);
+  font-weight: 400;
+  font-size: clamp(28px, 3.2vw, 44px);
+  line-height: 1.05;
+  margin-bottom: 8px;
+}
+
+.hm-finder-banner-sub {
+  font-size: 15px;
+  opacity: 0.78;
+  max-width: 54ch;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+  .cf-intro-grid,
+  .cf-result-grid {
+    grid-template-columns: 1fr;
+  }
+  .cf-intro-media {
+    max-height: 360px;
+    aspect-ratio: 4 / 3;
+  }
+}
+
+@media (max-width: 600px) {
+  .cf-option-card {
+    grid-template-columns: 28px 1fr 20px;
+    padding: 16px;
+    gap: 12px;
+  }
+  .cf-nav-row {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .cf-nav-row button {
+    width: 100%;
+  }
+  .cf-also-try-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
