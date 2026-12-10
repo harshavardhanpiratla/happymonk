@@ -48,9 +48,6 @@ const R = {
   armR: $('.m-arm-r'),
   foreL: $('.m-fore-l'),
   foreR: $('.m-fore-r'),
-  eyesOpen: $('.m-eyes-open'),
-  eyesHappy: $('.m-eyes-happy'),
-  eyes: $$('.m-eye'),
 };
 
 if (R.body) {
@@ -60,7 +57,6 @@ if (R.body) {
   gsap.set(R.foreL, { svgOrigin: '118 396' });
   gsap.set(R.foreR, { svgOrigin: '276 396' });
   gsap.set(R.body, { svgOrigin: '197 640' });
-  gsap.set(R.eyes, { scaleY: 0, svgOrigin: '197 176' });
 
   const POSE = {
     welcome: { aL: 12, fL: 36, aR: -12, fR: -36 },
@@ -88,20 +84,10 @@ if (R.body) {
 
     tweenPose(entrance, 'namaste', 0.75, 0.9);
     entrance
-      .to(R.eyesHappy, { opacity: 1, duration: 0.25 }, 1.35)
       .to(R.head, { y: 8, scaleY: 0.985, duration: 0.45, ease: 'power2.inOut' }, 1.4)
-      .to(R.head, { y: 0, scaleY: 1, duration: 0.6, ease: 'power2.out' }, 1.9)
-      .to(R.eyesHappy, { opacity: 0, duration: 0.35 }, 2.6);
+      .to(R.head, { y: 0, scaleY: 1, duration: 0.6, ease: 'power2.out' }, 1.9);
 
     gsap.to(R.head, { y: -1.5, duration: 2.6, yoyo: true, repeat: -1, ease: 'sine.inOut', delay: 2.6 });
-
-    const blink = () => {
-      gsap.timeline()
-        .to(R.eyes, { scaleY: 1, duration: 0.08, ease: 'power1.in' })
-        .to(R.eyes, { scaleY: 0, duration: 0.12, ease: 'power1.out' });
-      gsap.delayedCall(gsap.utils.random(2.8, 5.2), blink);
-    };
-    gsap.delayedCall(3.2, blink);
 
     if (window.matchMedia('(pointer: fine)').matches) {
       const rot = gsap.quickTo(R.head, 'rotation', { duration: 1.2, ease: 'power3.out' });

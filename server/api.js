@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   getDb,
   hashPassword,
@@ -9,6 +11,9 @@ import {
   getRecommendationMappings,
   updateRecommendationMappings,
   formatProductRow,
+  formatVariantRow,
+  getProductVariants,
+  syncProductFromVariants,
 } from './db.js';
 
 const VALID_ORDER_STATUSES = [
@@ -193,11 +198,49 @@ function computeTotals(db, subtotal) {
   return { subtotal: sub, shipping, taxes, total, settings };
 }
 
+function resolveProductVariant(db, productId, { variantId, packSize, sku } = {}) {
+  const allVariants = db
+    .prepare(
+      'SELECT * FROM product_variants WHERE product_id = ? ORDER BY weight_g ASC, price ASC, id ASC'
+    )
+    .all(Number(productId));
+  if (!allVariants || allVariants.length === 0) {
+    return { hasVariants: false, variant: null };
+  }
+  let matched = null;
+  if (variantId) {
+    matched = allVariants.find((v) => Number(v.id) === Number(variantId)) || null;
+  }
+  if (!matched && sku) {
+    const skuNorm = String(sku).trim().toUpperCase();
+    matched =
+      allVariants.find((v) => String(v.sku).trim().toUpperCase() === skuNorm) ||
+      null;
+  }
+  if (!matched && packSize) {
+    const packNorm = String(packSize).trim().toLowerCase();
+    matched =
+      allVariants.find((v) => String(v.label).trim().toLowerCase() === packNorm) ||
+      null;
+  }
+  if (!matched && !variantId && !sku && !packSize) {
+    matched = allVariants.find((v) => Number(v.is_enabled) !== 0) || allVariants[0];
+  }
+  return { hasVariants: true, variant: matched };
+}
+
+function getPublicProductUrl(slug, category, hasVariants) {
+  if (String(category || '').toLowerCase() === 'honey' && hasVariants) {
+    return `/shop/honey/${slug}`;
+  }
+  return `/products/${slug}`;
+}
+
 function getCustomerCartDetails(db, customerId) {
   const rows = db
     .prepare(
-      `SELECT c.id as cart_id, c.product_id, c.pack_size, c.quantity, c.variant_meta_json, c.updated_at,
-              p.slug, p.name, p.category, p.price, p.image, p.image_alt,
+      `SELECT c.id as cart_id, c.product_id, c.variant_id, c.pack_size, c.quantity, c.variant_meta_json, c.updated_at,
+              p.slug, p.name, p.category, p.price, p.currency, p.image, p.image_alt,
               p.pack_sizes_json, p.stock, p.availability
        FROM carts c
        JOIN products p ON p.id = c.product_id
@@ -215,28 +258,52 @@ function getCustomerCartDetails(db, customerId) {
     try {
       variantMeta = JSON.parse(r.variant_meta_json || '{}');
     } catch (_) {}
-    const unitPrice = roundCurrency(Number(r.price));
+
+    const { hasVariants, variant } = resolveProductVariant(db, r.product_id, {
+      variantId: r.variant_id,
+      packSize: r.pack_size,
+      sku: variantMeta.sku,
+    });
+
+    const unitPrice = roundCurrency(
+      variant ? Number(variant.price) : Number(r.price)
+    );
     const quantity = Number(r.quantity);
     const lineTotal = roundCurrency(unitPrice * quantity);
+    const effectiveStock = variant ? Number(variant.stock) : Number(r.stock);
+    const isVariantDisabled = variant && Number(variant.is_enabled) === 0;
+    const effectiveAvailability =
+      isVariantDisabled || effectiveStock <= 0 || r.availability !== 'available'
+        ? 'out_of_stock'
+        : 'available';
+
     return {
       id: Number(r.cart_id),
       productId: Number(r.product_id),
+      variantId: variant ? Number(variant.id) : null,
+      sku: variant ? variant.sku : variantMeta.sku || '',
       slug: r.slug,
       name: r.name,
       category: r.category,
-      packSize: r.pack_size || packSizes[0] || 'Standard',
+      currency: (variant && variant.currency) || r.currency || 'CAD',
+      productUrl: getPublicProductUrl(r.slug, r.category, hasVariants),
+      packSize: variant ? variant.label : r.pack_size || packSizes[0] || 'Standard',
       packSizes,
-      variantMeta,
+      variantMeta: variant
+        ? {
+            ...variantMeta,
+            variantId: Number(variant.id),
+            sku: variant.sku,
+            weightG: Number(variant.weight_g || 0),
+          }
+        : variantMeta,
       unitPrice,
       quantity,
       subtotal: lineTotal,
-      image: r.image,
+      image: (variant && variant.image) || r.image,
       imageAlt: r.image_alt,
-      stock: Number(r.stock),
-      availability:
-        Number(r.stock) <= 0 || r.availability !== 'available'
-          ? 'out_of_stock'
-          : 'available',
+      stock: effectiveStock,
+      availability: effectiveAvailability,
     };
   });
 
@@ -265,16 +332,38 @@ function mergeGuestCartIntoCustomer(db, customerId, guestItems, mode = 'max') {
         .prepare("SELECT * FROM products WHERE slug = ? AND availability != 'archived'")
         .get(String(g.slug));
     }
-    if (!product || Number(product.stock) <= 0) continue;
+    if (!product) continue;
+
+    const { hasVariants, variant } = resolveProductVariant(db, product.id, {
+      variantId: g.variantId || (g.variantMeta && g.variantMeta.variantId),
+      packSize: g.packSize,
+      sku: g.sku || (g.variantMeta && g.variantMeta.sku),
+    });
+
+    if (hasVariants) {
+      if (!variant || Number(variant.is_enabled) === 0 || Number(variant.stock) <= 0) {
+        continue;
+      }
+    } else if (Number(product.stock) <= 0) {
+      continue;
+    }
 
     let packSizes = ['250g'];
     try {
       packSizes = JSON.parse(product.pack_sizes_json || '["250g"]');
     } catch (_) {}
-    const packSize = g.packSize || packSizes[0] || 'Standard';
-    const variantMetaJson = JSON.stringify(
-      g.variantMeta && typeof g.variantMeta === 'object' ? g.variantMeta : {}
-    );
+    const packSize = variant
+      ? variant.label
+      : g.packSize || packSizes[0] || 'Standard';
+    const metaObj =
+      g.variantMeta && typeof g.variantMeta === 'object' ? { ...g.variantMeta } : {};
+    if (variant) {
+      metaObj.variantId = Number(variant.id);
+      metaObj.sku = variant.sku;
+      metaObj.weightG = Number(variant.weight_g || 0);
+    }
+    const variantMetaJson = JSON.stringify(metaObj);
+    const variantId = variant ? Number(variant.id) : null;
 
     const existing = db
       .prepare(
@@ -282,20 +371,23 @@ function mergeGuestCartIntoCustomer(db, customerId, guestItems, mode = 'max') {
       )
       .get(customerId, product.id, packSize);
 
-    const maxAllowed = Math.max(1, Number(product.stock));
+    const maxAllowed = Math.max(
+      1,
+      variant ? Number(variant.stock) : Number(product.stock)
+    );
     if (existing) {
       const mergedQty =
         mode === 'add'
           ? Math.min(maxAllowed, Number(existing.quantity) + qty)
           : Math.min(maxAllowed, Math.max(Number(existing.quantity), qty));
       db.prepare(
-        "UPDATE carts SET quantity = ?, variant_meta_json = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(mergedQty, variantMetaJson, existing.id);
+        "UPDATE carts SET quantity = ?, variant_id = ?, variant_meta_json = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(mergedQty, variantId, variantMetaJson, existing.id);
     } else {
       const clamped = Math.min(maxAllowed, qty);
       db.prepare(
-        'INSERT INTO carts (customer_id, product_id, pack_size, quantity, variant_meta_json) VALUES (?, ?, ?, ?, ?)'
-      ).run(customerId, product.id, packSize, clamped, variantMetaJson);
+        'INSERT INTO carts (customer_id, product_id, variant_id, pack_size, quantity, variant_meta_json) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(customerId, product.id, variantId, packSize, clamped, variantMetaJson);
     }
   }
 }
@@ -304,7 +396,7 @@ function hydrateOrder(db, orderRow) {
   if (!orderRow) return null;
   const items = db
     .prepare(
-      `SELECT id, order_id, product_id, product_slug, product_name_snapshot,
+      `SELECT id, order_id, product_id, variant_id, sku_snapshot, product_slug, product_name_snapshot,
               product_image_snapshot, pack_size_snapshot, unit_price_snapshot,
               quantity, subtotal, variant_meta_json
        FROM order_items
@@ -320,6 +412,8 @@ function hydrateOrder(db, orderRow) {
       return {
         id: Number(it.id),
         productId: Number(it.product_id),
+        variantId: it.variant_id ? Number(it.variant_id) : null,
+        sku: it.sku_snapshot || variantMeta.sku || '',
         slug: it.product_slug,
         name: it.product_name_snapshot,
         image: it.product_image_snapshot,
@@ -479,14 +573,42 @@ export async function handleApiRequest(req, res) {
        PUBLIC PRODUCTS & STORE CONFIG (/api/products)
        ============================================================== */
     if (pathname === '/api/products' && method === 'GET') {
-      const rows = db
+      const categoryFilter = (urlObj.searchParams.get('category') || '').trim();
+      const includeHidden = urlObj.searchParams.get('includeHidden') === '1';
+
+      let rows = db
         .prepare(
-          "SELECT * FROM products WHERE availability != 'archived' ORDER BY number ASC, id ASC"
+          "SELECT * FROM products WHERE availability != 'archived' ORDER BY CAST(number AS INTEGER) ASC, id ASC"
         )
         .all();
+
+      if (categoryFilter) {
+        const catLower = categoryFilter.toLowerCase();
+        rows = rows.filter((r) => String(r.category || '').toLowerCase() === catLower);
+        if (!includeHidden) {
+          rows = rows.filter((r) => Number(r.is_visible ?? 1) !== 0);
+        }
+      }
+
+      const products = rows.map((row) => {
+        const enabledVariants = getProductVariants(db, row.id, { enabledOnly: true });
+        const allVariantsCount = db
+          .prepare('SELECT COUNT(*) as c FROM product_variants WHERE product_id = ?')
+          .get(row.id);
+        const formatted = formatProductRow(row, enabledVariants);
+        if (Number(allVariantsCount.c) > 0) {
+          formatted.hasVariants = true;
+          if (enabledVariants.length === 0) {
+            formatted.availability = 'out_of_stock';
+            formatted.stock = 0;
+          }
+        }
+        return formatted;
+      });
+
       const settings = getStoreSettings(db);
       return sendJson(res, 200, {
-        products: rows.map(formatProductRow),
+        products,
         settings: {
           ...settings,
           stripe_enabled: Boolean(process.env.STRIPE_SECRET_KEY),
@@ -507,8 +629,20 @@ export async function handleApiRequest(req, res) {
       if (!row) {
         return sendJson(res, 404, { error: 'Product not found.' });
       }
+      const enabledVariants = getProductVariants(db, row.id, { enabledOnly: true });
+      const allVariantsCount = db
+        .prepare('SELECT COUNT(*) as c FROM product_variants WHERE product_id = ?')
+        .get(row.id);
+      const formatted = formatProductRow(row, enabledVariants);
+      if (Number(allVariantsCount.c) > 0) {
+        formatted.hasVariants = true;
+        if (enabledVariants.length === 0) {
+          formatted.availability = 'out_of_stock';
+          formatted.stock = 0;
+        }
+      }
       return sendJson(res, 200, {
-        product: formatProductRow(row),
+        product: formatted,
         settings: getStoreSettings(db),
       });
     }
@@ -956,7 +1090,22 @@ export async function handleApiRequest(req, res) {
       try {
         packSizes = JSON.parse(product.pack_sizes_json || '["250g"]');
       } catch (_) {}
-      const packSize = String(body.packSize || packSizes[0] || 'Standard');
+
+      const { hasVariants, variant } = resolveProductVariant(db, product.id, {
+        variantId: body.variantId || (body.variantMeta && body.variantMeta.variantId),
+        packSize: body.packSize,
+        sku: body.sku || (body.variantMeta && body.variantMeta.sku),
+      });
+
+      if (hasVariants && !variant) {
+        return sendJson(res, 400, {
+          error: `Selected size is not available for ${product.name}.`,
+        });
+      }
+
+      const packSize = variant
+        ? variant.label
+        : String(body.packSize || packSizes[0] || 'Standard');
       const requestedQty = parseInt(body.quantity, 10);
 
       if (method === 'PUT' && requestedQty <= 0) {
@@ -966,12 +1115,16 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, getCustomerCartDetails(db, user.id));
       }
 
+      const availableStock = variant ? Number(variant.stock) : Number(product.stock);
+      const isVariantDisabled = variant && Number(variant.is_enabled) === 0;
+
       if (
-        Number(product.stock) <= 0 ||
+        isVariantDisabled ||
+        availableStock <= 0 ||
         product.availability === 'out_of_stock'
       ) {
         return sendJson(res, 400, {
-          error: `${product.name} is currently out of stock.`,
+          error: `${product.name}${variant ? ` (${variant.label})` : ''} is currently out of stock or unavailable.`,
         });
       }
 
@@ -986,23 +1139,29 @@ export async function handleApiRequest(req, res) {
           ? Number(existing.quantity) + Math.max(1, requestedQty || 1)
           : Math.max(1, requestedQty || 1);
 
-      if (newQty > Number(product.stock)) {
+      if (newQty > availableStock) {
         return sendJson(res, 400, {
-          error: `Only ${product.stock} unit(s) of ${product.name} are available in stock.`,
+          error: `Only ${availableStock} unit(s) of ${product.name}${variant ? ` (${variant.label})` : ''} are available in stock.`,
         });
       }
 
-      const variantMetaJson = JSON.stringify(
+      const metaObj =
         body.variantMeta && typeof body.variantMeta === 'object'
-          ? body.variantMeta
-          : {}
-      );
+          ? { ...body.variantMeta }
+          : {};
+      if (variant) {
+        metaObj.variantId = Number(variant.id);
+        metaObj.sku = variant.sku;
+        metaObj.weightG = Number(variant.weight_g || 0);
+      }
+      const variantMetaJson = JSON.stringify(metaObj);
+      const variantId = variant ? Number(variant.id) : null;
 
       if (existing) {
-        if (body.variantMeta && typeof body.variantMeta === 'object') {
+        if (body.variantMeta || variant) {
           db.prepare(
-            "UPDATE carts SET quantity = ?, variant_meta_json = ?, updated_at = datetime('now') WHERE id = ?"
-          ).run(newQty, variantMetaJson, existing.id);
+            "UPDATE carts SET quantity = ?, variant_id = ?, variant_meta_json = ?, updated_at = datetime('now') WHERE id = ?"
+          ).run(newQty, variantId, variantMetaJson, existing.id);
         } else {
           db.prepare(
             "UPDATE carts SET quantity = ?, updated_at = datetime('now') WHERE id = ?"
@@ -1010,8 +1169,8 @@ export async function handleApiRequest(req, res) {
         }
       } else {
         db.prepare(
-          'INSERT INTO carts (customer_id, product_id, pack_size, quantity, variant_meta_json) VALUES (?, ?, ?, ?, ?)'
-        ).run(user.id, product.id, packSize, newQty, variantMetaJson);
+          'INSERT INTO carts (customer_id, product_id, variant_id, pack_size, quantity, variant_meta_json) VALUES (?, ?, ?, ?, ?, ?)'
+        ).run(user.id, product.id, variantId, packSize, newQty, variantMetaJson);
       }
 
       return sendJson(res, 200, getCustomerCartDetails(db, user.id));
@@ -1158,49 +1317,123 @@ export async function handleApiRequest(req, res) {
             const productRow = db
               .prepare('SELECT * FROM products WHERE id = ?')
               .get(item.productId);
-            if (
-              !productRow ||
-              productRow.availability !== 'available' ||
-              Number(productRow.stock) <= 0
-            ) {
-              throw new Error(
-                `${item.name} is currently out of stock and cannot be ordered.`
-              );
-            }
-            if (item.quantity > Number(productRow.stock)) {
-              throw new Error(
-                `Only ${productRow.stock} unit(s) of ${productRow.name} are left in stock.`
-              );
+            if (!productRow || productRow.availability === 'archived') {
+              throw new Error(`${item.name} is no longer available.`);
             }
 
-            const unitPrice = roundCurrency(Number(productRow.price));
-            const lineSubtotal = roundCurrency(unitPrice * item.quantity);
-            verifiedSubtotal = roundCurrency(verifiedSubtotal + lineSubtotal);
-
-            verifiedItems.push({
-              productId: Number(productRow.id),
-              slug: productRow.slug,
-              nameSnapshot: productRow.name,
-              imageSnapshot: productRow.image,
-              packSizeSnapshot: item.packSize,
-              variantMetaJson: JSON.stringify(item.variantMeta || {}),
-              unitPriceSnapshot: unitPrice,
-              quantity: item.quantity,
-              subtotal: lineSubtotal,
-              newStock: Number(productRow.stock) - item.quantity,
+            const { hasVariants, variant } = resolveProductVariant(db, productRow.id, {
+              variantId: item.variantId,
+              packSize: item.packSize,
+              sku: item.sku,
             });
+
+            if (hasVariants) {
+              if (
+                !variant ||
+                Number(variant.is_enabled) === 0 ||
+                Number(variant.stock) <= 0 ||
+                productRow.availability !== 'available'
+              ) {
+                throw new Error(
+                  `${productRow.name} (${item.packSize}) is currently out of stock and cannot be ordered.`
+                );
+              }
+              if (item.quantity > Number(variant.stock)) {
+                throw new Error(
+                  `Only ${variant.stock} unit(s) of ${productRow.name} (${variant.label}) are left in stock.`
+                );
+              }
+              const unitPrice = roundCurrency(Number(variant.price));
+              const lineSubtotal = roundCurrency(unitPrice * item.quantity);
+              verifiedSubtotal = roundCurrency(verifiedSubtotal + lineSubtotal);
+
+              verifiedItems.push({
+                productId: Number(productRow.id),
+                variantId: Number(variant.id),
+                skuSnapshot: variant.sku,
+                slug: productRow.slug,
+                nameSnapshot: productRow.name,
+                imageSnapshot: variant.image || productRow.image,
+                packSizeSnapshot: variant.label,
+                variantMetaJson: JSON.stringify({
+                  ...(item.variantMeta || {}),
+                  variantId: Number(variant.id),
+                  sku: variant.sku,
+                  weightG: Number(variant.weight_g || 0),
+                }),
+                unitPriceSnapshot: unitPrice,
+                quantity: item.quantity,
+                subtotal: lineSubtotal,
+                newStock: Number(variant.stock) - item.quantity,
+                isVariant: true,
+              });
+            } else {
+              if (
+                productRow.availability !== 'available' ||
+                Number(productRow.stock) <= 0
+              ) {
+                throw new Error(
+                  `${item.name} is currently out of stock and cannot be ordered.`
+                );
+              }
+              if (item.quantity > Number(productRow.stock)) {
+                throw new Error(
+                  `Only ${productRow.stock} unit(s) of ${productRow.name} are left in stock.`
+                );
+              }
+
+              const unitPrice = roundCurrency(Number(productRow.price));
+              const lineSubtotal = roundCurrency(unitPrice * item.quantity);
+              verifiedSubtotal = roundCurrency(verifiedSubtotal + lineSubtotal);
+
+              verifiedItems.push({
+                productId: Number(productRow.id),
+                variantId: null,
+                skuSnapshot: (item.variantMeta && item.variantMeta.sku) || '',
+                slug: productRow.slug,
+                nameSnapshot: productRow.name,
+                imageSnapshot: productRow.image,
+                packSizeSnapshot: item.packSize,
+                variantMetaJson: JSON.stringify(item.variantMeta || {}),
+                unitPriceSnapshot: unitPrice,
+                quantity: item.quantity,
+                subtotal: lineSubtotal,
+                newStock: Number(productRow.stock) - item.quantity,
+                isVariant: false,
+              });
+            }
           }
 
           // Deduct stock atomically
-          const deductStmt = db.prepare(`
+          const deductProdStmt = db.prepare(`
             UPDATE products
             SET stock = ?,
                 availability = CASE WHEN ? <= 0 THEN 'out_of_stock' ELSE availability END,
                 updated_at = datetime('now')
             WHERE id = ?
           `);
+          const deductVariantStmt = db.prepare(`
+            UPDATE product_variants
+            SET stock = stock - ?,
+                updated_at = datetime('now')
+            WHERE id = ? AND stock >= ?
+          `);
+          const touchedVariantProducts = new Set();
           for (const vi of verifiedItems) {
-            deductStmt.run(vi.newStock, vi.newStock, vi.productId);
+            if (vi.isVariant && vi.variantId) {
+              const upd = deductVariantStmt.run(vi.quantity, vi.variantId, vi.quantity);
+              if (Number(upd.changes) === 0) {
+                throw new Error(
+                  `Insufficient stock for ${vi.nameSnapshot} (${vi.packSizeSnapshot}).`
+                );
+              }
+              touchedVariantProducts.add(vi.productId);
+            } else {
+              deductProdStmt.run(vi.newStock, vi.newStock, vi.productId);
+            }
+          }
+          for (const pid of touchedVariantProducts) {
+            syncProductFromVariants(db, pid);
           }
 
           const totals = computeTotals(db, verifiedSubtotal);
@@ -1235,15 +1468,17 @@ export async function handleApiRequest(req, res) {
 
           const insertItem = db.prepare(`
             INSERT INTO order_items (
-              order_id, product_id, product_slug, product_name_snapshot,
+              order_id, product_id, variant_id, sku_snapshot, product_slug, product_name_snapshot,
               product_image_snapshot, pack_size_snapshot, unit_price_snapshot,
               quantity, subtotal, variant_meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
           for (const vi of verifiedItems) {
             insertItem.run(
               orderId,
               vi.productId,
+              vi.variantId,
+              vi.skuSnapshot,
               vi.slug,
               vi.nameSnapshot,
               vi.imageSnapshot,
@@ -1364,16 +1599,23 @@ export async function handleApiRequest(req, res) {
       const updatedOrder = withTransaction(db, () => {
         if (Number(row.stock_deducted) === 1) {
           const items = db
-            .prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?')
+            .prepare('SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = ?')
             .all(row.id);
           for (const it of items) {
-            db.prepare(`
-              UPDATE products
-              SET stock = stock + ?,
-                  availability = CASE WHEN availability = 'out_of_stock' AND (stock + ?) > 0 THEN 'available' ELSE availability END,
-                  updated_at = datetime('now')
-              WHERE id = ?
-            `).run(it.quantity, it.quantity, it.product_id);
+            if (it.variant_id) {
+              db.prepare(
+                "UPDATE product_variants SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?"
+              ).run(it.quantity, it.variant_id);
+              syncProductFromVariants(db, it.product_id);
+            } else {
+              db.prepare(`
+                UPDATE products
+                SET stock = stock + ?,
+                    availability = CASE WHEN availability = 'out_of_stock' AND (stock + ?) > 0 THEN 'available' ELSE availability END,
+                    updated_at = datetime('now')
+                WHERE id = ?
+              `).run(it.quantity, it.quantity, it.product_id);
+            }
           }
         }
 
@@ -1745,7 +1987,7 @@ export async function handleApiRequest(req, res) {
 
             let stockDeducted = Number(orderRow.stock_deducted);
             const items = db
-              .prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?')
+              .prepare('SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = ?')
               .all(orderRow.id);
 
             // Restore stock if transitioning to Cancelled or Refunded
@@ -1754,13 +1996,20 @@ export async function handleApiRequest(req, res) {
               stockDeducted === 1
             ) {
               for (const it of items) {
-                db.prepare(`
-                  UPDATE products
-                  SET stock = stock + ?,
-                      availability = CASE WHEN availability = 'out_of_stock' AND (stock + ?) > 0 THEN 'available' ELSE availability END,
-                      updated_at = datetime('now')
-                  WHERE id = ?
-                `).run(it.quantity, it.quantity, it.product_id);
+                if (it.variant_id) {
+                  db.prepare(
+                    "UPDATE product_variants SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?"
+                  ).run(it.quantity, it.variant_id);
+                  syncProductFromVariants(db, it.product_id);
+                } else {
+                  db.prepare(`
+                    UPDATE products
+                    SET stock = stock + ?,
+                        availability = CASE WHEN availability = 'out_of_stock' AND (stock + ?) > 0 THEN 'available' ELSE availability END,
+                        updated_at = datetime('now')
+                    WHERE id = ?
+                  `).run(it.quantity, it.quantity, it.product_id);
+                }
               }
               stockDeducted = 0;
             } else if (
@@ -1770,22 +2019,37 @@ export async function handleApiRequest(req, res) {
             ) {
               // Re-deduct stock if reactivating a cancelled order
               for (const it of items) {
-                const p = db
-                  .prepare('SELECT name, stock FROM products WHERE id = ?')
-                  .get(it.product_id);
-                if (!p || Number(p.stock) < Number(it.quantity)) {
-                  throw new Error(
-                    `Insufficient stock to reactivate order for ${p ? p.name : 'product'}.`
-                  );
+                if (it.variant_id) {
+                  const v = db
+                    .prepare('SELECT label, stock FROM product_variants WHERE id = ?')
+                    .get(it.variant_id);
+                  if (!v || Number(v.stock) < Number(it.quantity)) {
+                    throw new Error(
+                      `Insufficient variant stock to reactivate order (${v ? v.label : 'variant'}).`
+                    );
+                  }
+                  db.prepare(
+                    "UPDATE product_variants SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?"
+                  ).run(it.quantity, it.variant_id);
+                  syncProductFromVariants(db, it.product_id);
+                } else {
+                  const p = db
+                    .prepare('SELECT name, stock FROM products WHERE id = ?')
+                    .get(it.product_id);
+                  if (!p || Number(p.stock) < Number(it.quantity)) {
+                    throw new Error(
+                      `Insufficient stock to reactivate order for ${p ? p.name : 'product'}.`
+                    );
+                  }
+                  const nextStock = Number(p.stock) - Number(it.quantity);
+                  db.prepare(`
+                    UPDATE products
+                    SET stock = ?,
+                        availability = CASE WHEN ? <= 0 THEN 'out_of_stock' ELSE 'available' END,
+                        updated_at = datetime('now')
+                    WHERE id = ?
+                  `).run(nextStock, nextStock, it.product_id);
                 }
-                const nextStock = Number(p.stock) - Number(it.quantity);
-                db.prepare(`
-                  UPDATE products
-                  SET stock = ?,
-                      availability = CASE WHEN ? <= 0 THEN 'out_of_stock' ELSE 'available' END,
-                      updated_at = datetime('now')
-                  WHERE id = ?
-                `).run(nextStock, nextStock, it.product_id);
               }
               stockDeducted = 1;
             }
@@ -1858,6 +2122,60 @@ export async function handleApiRequest(req, res) {
       }
 
       // 3. Admin Product Management (/api/admin/products)
+      if (pathname === '/api/admin/upload-image' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const dataUrl = String(body.dataUrl || '').trim();
+        const rawFilename = String(body.filename || 'product-image.png').trim();
+        const match = dataUrl.match(
+          /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i
+        );
+        if (!match) {
+          return sendJson(res, 400, {
+            error:
+              'Invalid image format. Please upload a PNG, JPG, WebP, or SVG image.',
+          });
+        }
+        const extMap = {
+          png: 'png',
+          jpeg: 'jpg',
+          jpg: 'jpg',
+          webp: 'webp',
+          'svg+xml': 'svg',
+        };
+        const ext = extMap[match[1].toLowerCase()] || 'png';
+        const base64Data = match[2].replace(/\s+/g, '');
+        const buffer = Buffer.from(base64Data, 'base64');
+        if (buffer.length > 4 * 1024 * 1024) {
+          return sendJson(res, 400, {
+            error: 'Image exceeds 4 MB maximum size.',
+          });
+        }
+
+        const safeBase = rawFilename
+          .replace(/\.[^.]+$/, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 48) || 'product';
+        const finalName = `${safeBase}-${Date.now()}.${ext}`;
+
+        const publicDir = resolve(process.cwd(), 'public', 'img', 'uploads');
+        const distDir = resolve(process.cwd(), 'dist', 'img', 'uploads');
+        if (!existsSync(publicDir)) mkdirSync(publicDir, { recursive: true });
+        writeFileSync(resolve(publicDir, finalName), buffer);
+        try {
+          if (!existsSync(distDir)) mkdirSync(distDir, { recursive: true });
+          writeFileSync(resolve(distDir, finalName), buffer);
+        } catch (_) {}
+
+        const publicUrl = `/img/uploads/${finalName}`;
+        logAudit(db, admin, 'UPLOAD_IMAGE', 'asset', finalName, {
+          url: publicUrl,
+          bytes: buffer.length,
+        });
+        return sendJson(res, 201, { url: publicUrl, filename: finalName });
+      }
+
       if (pathname === '/api/admin/products' && method === 'GET') {
         const rows = db
           .prepare(
@@ -1868,15 +2186,36 @@ export async function handleApiRequest(req, res) {
              LEFT JOIN orders o ON o.id = oi.order_id
              WHERE p.availability != 'archived'
              GROUP BY p.id
-             ORDER BY p.number ASC, p.id ASC`
+             ORDER BY CAST(p.number AS INTEGER) ASC, p.id ASC`
           )
           .all();
 
+        const variantSoldRows = db
+          .prepare(
+            `SELECT oi.variant_id,
+                    COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.order_status NOT IN ('Cancelled', 'Refunded') THEN oi.quantity ELSE 0 END), 0) as units_sold
+             FROM order_items oi
+             LEFT JOIN orders o ON o.id = oi.order_id
+             WHERE oi.variant_id IS NOT NULL
+             GROUP BY oi.variant_id`
+          )
+          .all();
+        const soldByVariant = new Map(
+          variantSoldRows.map((r) => [Number(r.variant_id), Number(r.units_sold || 0)])
+        );
+
         return sendJson(res, 200, {
-          products: rows.map((r) => ({
-            ...formatProductRow(r),
-            unitsSold: Number(r.units_sold || 0),
-          })),
+          products: rows.map((r) => {
+            const formatted = formatProductRow(r, db);
+            formatted.variants = (formatted.variants || []).map((v) => ({
+              ...v,
+              unitsSold: soldByVariant.get(v.id) || 0,
+            }));
+            return {
+              ...formatted,
+              unitsSold: Number(r.units_sold || 0),
+            };
+          }),
         });
       }
 
@@ -2005,6 +2344,234 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 201, { product: formatProductRow(created) });
       }
 
+      if (
+        pathname.startsWith('/api/admin/products/') &&
+        pathname.endsWith('/variants') &&
+        method === 'POST'
+      ) {
+        const productId = Number(
+          pathname.slice('/api/admin/products/'.length, -'/variants'.length)
+        );
+        const product = db
+          .prepare('SELECT * FROM products WHERE id = ?')
+          .get(productId);
+        if (!product) {
+          return sendJson(res, 404, { error: 'Product not found.' });
+        }
+        const body = await readJsonBody(req);
+        const label = String(body.label || body.weight || '').trim();
+        const price = Number(body.price);
+        const weightG = Math.max(0, parseInt(body.weightG ?? body.weight_g, 10) || 0);
+        const stock = Math.max(0, parseInt(body.stock, 10) || 0);
+        const lowStockThreshold = Math.max(
+          1,
+          parseInt(body.lowStockThreshold, 10) || 8
+        );
+        const isEnabled = body.isEnabled === false ? 0 : 1;
+        const image = String(body.image || product.image || '').trim();
+        const imageStatus = String(body.imageStatus || '').trim();
+        const sku = String(
+          body.sku ||
+            `HM-${product.slug.toUpperCase()}-${label.replace(/\s+/g, '').toUpperCase()}`
+        )
+          .trim()
+          .toUpperCase();
+
+        if (!label || Number.isNaN(price) || price < 0) {
+          return sendJson(res, 400, {
+            error: 'Variant weight/label and non-negative CAD price are required.',
+          });
+        }
+
+        const dupSku = db
+          .prepare('SELECT id FROM product_variants WHERE sku = ?')
+          .get(sku);
+        if (dupSku) {
+          return sendJson(res, 409, {
+            error: `A variant with SKU "${sku}" already exists.`,
+          });
+        }
+
+        const info = db
+          .prepare(
+            `INSERT INTO product_variants (
+              product_id, sku, weight_g, label, price, currency, stock,
+              low_stock_threshold, is_enabled, image, image_status
+            ) VALUES (?, ?, ?, ?, ?, 'CAD', ?, ?, ?, ?, ?)`
+          )
+          .run(
+            productId,
+            sku,
+            weightG,
+            label,
+            roundCurrency(price),
+            stock,
+            lowStockThreshold,
+            isEnabled,
+            image,
+            imageStatus
+          );
+
+        syncProductFromVariants(db, productId);
+        const updatedProduct = db
+          .prepare('SELECT * FROM products WHERE id = ?')
+          .get(productId);
+        const createdVariant = db
+          .prepare('SELECT * FROM product_variants WHERE id = ?')
+          .get(Number(info.lastInsertRowid));
+
+        logAudit(db, admin, 'CREATE_VARIANT', 'product_variant', createdVariant.id, {
+          productId,
+          sku,
+          label,
+          price: roundCurrency(price),
+          stock,
+        });
+
+        broadcastEvent('product_updated', {
+          product: formatProductRow(updatedProduct, db),
+        });
+        return sendJson(res, 201, {
+          variant: formatVariantRow(createdVariant),
+          product: formatProductRow(updatedProduct, db),
+        });
+      }
+
+      if (pathname.startsWith('/api/admin/variants/') && (method === 'PATCH' || method === 'PUT')) {
+        const variantId = Number(pathname.slice('/api/admin/variants/'.length));
+        const existing = db
+          .prepare('SELECT * FROM product_variants WHERE id = ?')
+          .get(variantId);
+        if (!existing) {
+          return sendJson(res, 404, { error: 'Variant not found.' });
+        }
+
+        const body = await readJsonBody(req);
+        const label = String(body.label ?? body.weight ?? existing.label).trim();
+        const price =
+          body.price !== undefined ? Number(body.price) : Number(existing.price);
+        const weightG =
+          body.weightG !== undefined || body.weight_g !== undefined
+            ? Math.max(0, parseInt(body.weightG ?? body.weight_g, 10) || 0)
+            : Number(existing.weight_g || 0);
+        let stock = Number(existing.stock);
+        if (body.stock !== undefined) {
+          stock = Math.max(0, parseInt(body.stock, 10) || 0);
+        } else if (body.delta !== undefined) {
+          stock = Math.max(0, stock + (parseInt(body.delta, 10) || 0));
+        }
+        const lowStockThreshold =
+          body.lowStockThreshold !== undefined
+            ? Math.max(1, parseInt(body.lowStockThreshold, 10) || 8)
+            : Number(existing.low_stock_threshold || 8);
+        const isEnabled =
+          body.isEnabled !== undefined
+            ? body.isEnabled
+              ? 1
+              : 0
+            : Number(existing.is_enabled);
+        const image = String(body.image ?? existing.image ?? '').trim();
+        const imageStatus = String(
+          body.imageStatus ?? existing.image_status ?? ''
+        ).trim();
+        const sku = String(body.sku ?? existing.sku).trim().toUpperCase();
+
+        if (!label || Number.isNaN(price) || price < 0) {
+          return sendJson(res, 400, {
+            error: 'Valid variant label and non-negative CAD price are required.',
+          });
+        }
+
+        const dupSku = db
+          .prepare('SELECT id FROM product_variants WHERE sku = ? AND id != ?')
+          .get(sku, variantId);
+        if (dupSku) {
+          return sendJson(res, 409, {
+            error: `Another variant already uses SKU "${sku}".`,
+          });
+        }
+
+        db.prepare(
+          `UPDATE product_variants
+           SET sku = ?, weight_g = ?, label = ?, price = ?, stock = ?,
+               low_stock_threshold = ?, is_enabled = ?, image = ?, image_status = ?,
+               updated_at = datetime('now')
+           WHERE id = ?`
+        ).run(
+          sku,
+          weightG,
+          label,
+          roundCurrency(price),
+          stock,
+          lowStockThreshold,
+          isEnabled,
+          image,
+          imageStatus,
+          variantId
+        );
+
+        syncProductFromVariants(db, existing.product_id);
+        const updatedVariant = db
+          .prepare('SELECT * FROM product_variants WHERE id = ?')
+          .get(variantId);
+        const updatedProduct = db
+          .prepare('SELECT * FROM products WHERE id = ?')
+          .get(existing.product_id);
+
+        logAudit(db, admin, 'UPDATE_VARIANT', 'product_variant', variantId, {
+          productId: existing.product_id,
+          sku,
+          label,
+          price: roundCurrency(price),
+          stock,
+          isEnabled: Boolean(isEnabled),
+        });
+
+        broadcastEvent('product_updated', {
+          product: formatProductRow(updatedProduct, db),
+        });
+        return sendJson(res, 200, {
+          variant: formatVariantRow(updatedVariant),
+          product: formatProductRow(updatedProduct, db),
+        });
+      }
+
+      if (pathname.startsWith('/api/admin/variants/') && method === 'DELETE') {
+        const variantId = Number(pathname.slice('/api/admin/variants/'.length));
+        const existing = db
+          .prepare('SELECT * FROM product_variants WHERE id = ?')
+          .get(variantId);
+        if (!existing) {
+          return sendJson(res, 404, { error: 'Variant not found.' });
+        }
+        const referenced = db
+          .prepare('SELECT COUNT(*) as c FROM order_items WHERE variant_id = ?')
+          .get(variantId);
+        if (Number(referenced.c) > 0) {
+          db.prepare(
+            "UPDATE product_variants SET is_enabled = 0, stock = 0, updated_at = datetime('now') WHERE id = ?"
+          ).run(variantId);
+        } else {
+          db.prepare('DELETE FROM product_variants WHERE id = ?').run(variantId);
+        }
+        db.prepare('DELETE FROM carts WHERE variant_id = ?').run(variantId);
+        syncProductFromVariants(db, existing.product_id);
+        const updatedProduct = db
+          .prepare('SELECT * FROM products WHERE id = ?')
+          .get(existing.product_id);
+        logAudit(db, admin, 'REMOVE_VARIANT', 'product_variant', variantId, {
+          sku: existing.sku,
+          productId: existing.product_id,
+        });
+        broadcastEvent('product_updated', {
+          product: formatProductRow(updatedProduct, db),
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          product: formatProductRow(updatedProduct, db),
+        });
+      }
+
       if (pathname.startsWith('/api/admin/products/') && method === 'PUT') {
         const id = Number(pathname.slice('/api/admin/products/'.length));
         const existing = db
@@ -2017,6 +2584,13 @@ export async function handleApiRequest(req, res) {
         const body = await readJsonBody(req);
         const name = String(body.name ?? existing.name).trim();
         const category = String(body.category ?? existing.category).trim();
+        const subCategory = String(body.subCategory ?? existing.sub_category ?? '').trim();
+        const isVisible =
+          body.isVisible !== undefined
+            ? body.isVisible
+              ? 1
+              : 0
+            : Number(existing.is_visible ?? 1);
         const price =
           body.price !== undefined ? Number(body.price) : Number(existing.price);
         const stock =
@@ -2078,6 +2652,13 @@ export async function handleApiRequest(req, res) {
         const recipeCopy = String(body.recipeCopy ?? existing.recipe_copy).trim();
         const image = String(body.image ?? existing.image).trim();
         const imageAlt = String(body.imageAlt ?? existing.image_alt).trim();
+        const imagesJson = Array.isArray(body.images)
+          ? JSON.stringify(body.images.filter(Boolean))
+          : existing.images_json || JSON.stringify([image]);
+        const storyJson =
+          body.story && typeof body.story === 'object'
+            ? JSON.stringify(body.story)
+            : existing.story_json || '{}';
         const supplier = String(body.supplier ?? existing.supplier).trim();
         const certificateType = String(
           body.certificateType ?? existing.certificate_type
@@ -2089,50 +2670,98 @@ export async function handleApiRequest(req, res) {
           body.certificateNumber ?? existing.certificate_number
         ).trim();
 
-        db.prepare(`
-          UPDATE products
-          SET name = ?, category = ?, description = ?, card_summary = ?,
-              kitchen_heading = ?, kitchen_copy = ?, recipe_heading = ?, recipe_copy = ?,
-              price = ?, image = ?, image_alt = ?, pack_sizes_json = ?,
-              stock = ?, low_stock_threshold = ?, availability = ?,
-              supplier = ?, certificate_type = ?, issuing_body = ?, certificate_number = ?,
-              updated_at = datetime('now')
-          WHERE id = ?
-        `).run(
-          name,
-          category,
-          description,
-          cardSummary,
-          kitchenHeading,
-          kitchenCopy,
-          recipeHeading,
-          recipeCopy,
-          roundCurrency(price),
-          image,
-          imageAlt,
-          JSON.stringify(packSizes),
-          stock,
-          lowStockThreshold,
-          availability,
-          supplier,
-          certificateType,
-          issuingBody,
-          certificateNumber,
-          id
-        );
+        withTransaction(db, () => {
+          db.prepare(`
+            UPDATE products
+            SET name = ?, category = ?, sub_category = ?, description = ?, card_summary = ?,
+                kitchen_heading = ?, kitchen_copy = ?, recipe_heading = ?, recipe_copy = ?,
+                price = ?, image = ?, image_alt = ?, images_json = ?, pack_sizes_json = ?,
+                stock = ?, low_stock_threshold = ?, availability = ?, is_visible = ?, story_json = ?,
+                supplier = ?, certificate_type = ?, issuing_body = ?, certificate_number = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+          `).run(
+            name,
+            category,
+            subCategory,
+            description,
+            cardSummary,
+            kitchenHeading,
+            kitchenCopy,
+            recipeHeading,
+            recipeCopy,
+            roundCurrency(price),
+            image,
+            imageAlt,
+            imagesJson,
+            JSON.stringify(packSizes),
+            stock,
+            lowStockThreshold,
+            availability,
+            isVisible,
+            storyJson,
+            supplier,
+            certificateType,
+            issuingBody,
+            certificateNumber,
+            id
+          );
+
+          if (Array.isArray(body.variants) && body.variants.length > 0) {
+            for (const v of body.variants) {
+              if (!v.id) continue;
+              const vPrice = Number(v.price);
+              if (Number.isNaN(vPrice) || vPrice < 0) continue;
+              const vStock = Math.max(0, parseInt(v.stock, 10) || 0);
+              const vEnabled = v.isEnabled === false ? 0 : 1;
+              const vLabel = String(v.label || v.weight || '').trim();
+              const vImg = String(v.image || image).trim();
+              const vImgStatus = String(v.imageStatus ?? '').trim();
+              db.prepare(
+                `UPDATE product_variants
+                 SET label = COALESCE(NULLIF(?, ''), label),
+                     price = ?,
+                     stock = ?,
+                     is_enabled = ?,
+                     image = ?,
+                     image_status = ?,
+                     updated_at = datetime('now')
+                 WHERE id = ? AND product_id = ?`
+              ).run(
+                vLabel,
+                roundCurrency(vPrice),
+                vStock,
+                vEnabled,
+                vImg,
+                vImgStatus,
+                Number(v.id),
+                id
+              );
+            }
+            syncProductFromVariants(db, id);
+            // Respect explicit out_of_stock toggle by admin even if variants have stock
+            if (body.availability === 'out_of_stock') {
+              db.prepare(
+                "UPDATE products SET availability = 'out_of_stock', updated_at = datetime('now') WHERE id = ?"
+              ).run(id);
+            }
+          }
+        });
 
         const updated = db
           .prepare('SELECT * FROM products WHERE id = ?')
           .get(id);
+        const formattedUpdated = formatProductRow(updated, db);
         logAudit(db, admin, 'UPDATE_PRODUCT', 'product', id, {
           name: updated.name,
-          price: updated.price,
-          stock: updated.stock,
-          availability: updated.availability,
+          price: formattedUpdated.price,
+          stock: formattedUpdated.stock,
+          availability: formattedUpdated.availability,
+          isVisible: formattedUpdated.isVisible,
         });
 
-        broadcastEvent('product_updated', { product: formatProductRow(updated) });
-        return sendJson(res, 200, { product: formatProductRow(updated) });
+        broadcastEvent('product_updated', { product: formattedUpdated });
+        return sendJson(res, 200, { product: formattedUpdated });
       }
 
       if (pathname.startsWith('/api/admin/products/') && method === 'DELETE') {
@@ -2252,21 +2881,47 @@ export async function handleApiRequest(req, res) {
           )
           .all();
 
+        const variantSoldRows = db
+          .prepare(
+            `SELECT oi.variant_id,
+                    COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.order_status NOT IN ('Cancelled', 'Refunded') THEN oi.quantity ELSE 0 END), 0) as units_sold
+             FROM order_items oi
+             LEFT JOIN orders o ON o.id = oi.order_id
+             WHERE oi.variant_id IS NOT NULL
+             GROUP BY oi.variant_id`
+          )
+          .all();
+        const soldByVariant = new Map(
+          variantSoldRows.map((r) => [Number(r.variant_id), Number(r.units_sold || 0)])
+        );
+
         const inventory = rows.map((r) => {
-          const stock = Number(r.stock);
+          const formatted = formatProductRow(r, db);
+          formatted.variants = (formatted.variants || []).map((v) => ({
+            ...v,
+            unitsSold: soldByVariant.get(v.id) || 0,
+            stockStatus: !v.isEnabled
+              ? 'Disabled'
+              : v.stock <= 0
+              ? 'Out of Stock'
+              : v.stock <= v.lowStockThreshold
+              ? 'Low Stock'
+              : 'In Stock',
+          }));
+          const stock = formatted.stock;
           const threshold = Number(r.low_stock_threshold);
           const stockStatus =
-            stock <= 0 || r.availability === 'out_of_stock'
+            stock <= 0 || formatted.availability === 'out_of_stock'
               ? 'Out of Stock'
               : stock <= threshold
               ? 'Low Stock'
               : 'In Stock';
           return {
-            ...formatProductRow(r),
+            ...formatted,
             unitsSold: Number(r.units_sold || 0),
             stockStatus,
             isLowStock: stock > 0 && stock <= threshold,
-            isOutOfStock: stock <= 0 || r.availability === 'out_of_stock',
+            isOutOfStock: stock <= 0 || formatted.availability === 'out_of_stock',
           };
         });
 

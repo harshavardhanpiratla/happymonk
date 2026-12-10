@@ -97,6 +97,34 @@ export const HM = {
     } catch (_) {}
   },
 
+  resolveProductVariant(product, { variantId = null, packSize = '' } = {}) {
+    if (!product || !Array.isArray(product.variants) || product.variants.length === 0) {
+      return null;
+    }
+    let matched = null;
+    if (variantId) {
+      matched = product.variants.find((v) => Number(v.id) === Number(variantId)) || null;
+    }
+    if (!matched && packSize) {
+      const norm = String(packSize).trim().toLowerCase();
+      matched =
+        product.variants.find((v) => String(v.label).trim().toLowerCase() === norm) ||
+        null;
+    }
+    return matched || product.variants[0] || null;
+  },
+
+  getProductUrl(product) {
+    if (!product) return '/shop';
+    if (
+      String(product.category || '').toLowerCase() === 'honey' &&
+      product.hasVariants
+    ) {
+      return `/shop/honey/${product.slug}`;
+    }
+    return `/products/${product.slug}`;
+  },
+
   computeGuestCart() {
     const raw = this.getGuestCartRaw();
     const items = [];
@@ -106,33 +134,54 @@ export const HM = {
           (p) => p.id === Number(entry.productId) || p.slug === entry.slug
         ) || null;
       if (!product || product.availability === 'archived') continue;
-      const packSize =
-        entry.packSize ||
-        (product.packSizes && product.packSizes[0]) ||
-        'Standard';
-      const maxStock = Math.max(0, Number(product.stock));
+      const variant = this.resolveProductVariant(product, {
+        variantId: entry.variantId || (entry.variantMeta && entry.variantMeta.variantId),
+        packSize: entry.packSize,
+      });
+      const packSize = variant
+        ? variant.label
+        : entry.packSize ||
+          (product.packSizes && product.packSizes[0]) ||
+          'Standard';
+      const maxStock = Math.max(
+        0,
+        variant ? Number(variant.stock) : Number(product.stock)
+      );
       const qty =
         maxStock > 0
           ? Math.min(maxStock, Math.max(1, Number(entry.quantity) || 1))
           : Math.max(1, Number(entry.quantity) || 1);
-      const unitPrice = Number(product.price);
+      const unitPrice = Number(variant ? variant.price : product.price);
       const subtotal = Math.round(unitPrice * qty * 100) / 100;
       items.push({
         id: `${product.id}-${packSize}`,
         productId: product.id,
+        variantId: variant ? variant.id : null,
+        sku: variant ? variant.sku : (entry.variantMeta && entry.variantMeta.sku) || '',
         slug: product.slug,
+        productUrl: this.getProductUrl(product),
         name: product.name,
         category: product.category,
         packSize,
         packSizes: product.packSizes || ['Standard'],
-        variantMeta: entry.variantMeta || {},
+        variantMeta: variant
+          ? {
+              ...(entry.variantMeta || {}),
+              variantId: variant.id,
+              sku: variant.sku,
+              weightG: variant.weightG,
+            }
+          : entry.variantMeta || {},
         unitPrice,
         quantity: qty,
         subtotal,
-        image: product.image,
+        image: (variant && variant.image) || product.image,
         imageAlt: product.imageAlt,
         stock: maxStock,
-        availability: product.availability,
+        availability:
+          variant && (!variant.isEnabled || variant.stock <= 0)
+            ? 'out_of_stock'
+            : product.availability,
       });
     }
     const subtotal =
@@ -197,7 +246,14 @@ export const HM = {
     return this;
   },
 
-  async addToCart({ productId, slug, packSize, quantity = 1, variantMeta = null }) {
+  async addToCart({
+    productId,
+    slug,
+    variantId = null,
+    packSize,
+    quantity = 1,
+    variantMeta = null,
+  }) {
     const product =
       this.products.find(
         (p) => (productId && p.id === Number(productId)) || (slug && p.slug === slug)
@@ -205,12 +261,35 @@ export const HM = {
     if (!product) {
       throw new Error('Product not found.');
     }
-    if (product.availability !== 'available' || product.stock <= 0) {
-      throw new Error(`${product.name} is currently out of stock.`);
+
+    const variant = this.resolveProductVariant(product, {
+      variantId: variantId || (variantMeta && variantMeta.variantId),
+      packSize,
+    });
+    const effectiveStock = variant ? Number(variant.stock) : Number(product.stock);
+    const effectiveAvailable =
+      product.availability === 'available' &&
+      effectiveStock > 0 &&
+      (!variant || variant.isEnabled !== false);
+
+    if (!effectiveAvailable) {
+      throw new Error(
+        `${product.name}${variant ? ` (${variant.label})` : ''} is currently out of stock.`
+      );
     }
-    const chosenPack =
-      packSize || (product.packSizes && product.packSizes[0]) || 'Standard';
+
+    const chosenPack = variant
+      ? variant.label
+      : packSize || (product.packSizes && product.packSizes[0]) || 'Standard';
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
+    const finalMeta = variant
+      ? {
+          ...(variantMeta || {}),
+          variantId: variant.id,
+          sku: variant.sku,
+          weightG: variant.weightG,
+        }
+      : variantMeta || undefined;
 
     if (this.user) {
       const updated = await this.api('/api/cart', {
@@ -218,9 +297,10 @@ export const HM = {
         body: JSON.stringify({
           productId: product.id,
           slug: product.slug,
+          variantId: variant ? variant.id : undefined,
           packSize: chosenPack,
           quantity: qty,
-          variantMeta: variantMeta || undefined,
+          variantMeta: finalMeta,
           mode: 'add',
         }),
       });
@@ -233,21 +313,25 @@ export const HM = {
           i.packSize === chosenPack
       );
       const currentQty = idx !== -1 ? Number(raw[idx].quantity) || 0 : 0;
-      if (currentQty + qty > product.stock) {
+      if (currentQty + qty > effectiveStock) {
         throw new Error(
-          `Only ${product.stock} unit(s) of ${product.name} are available in stock.`
+          `Only ${effectiveStock} unit(s) of ${product.name}${
+            variant ? ` (${variant.label})` : ''
+          } are available in stock.`
         );
       }
       if (idx !== -1) {
         raw[idx].quantity = currentQty + qty;
-        if (variantMeta) raw[idx].variantMeta = variantMeta;
+        if (variant) raw[idx].variantId = variant.id;
+        if (finalMeta) raw[idx].variantMeta = finalMeta;
       } else {
         raw.push({
           productId: product.id,
           slug: product.slug,
+          variantId: variant ? variant.id : null,
           packSize: chosenPack,
           quantity: qty,
-          variantMeta: variantMeta || {},
+          variantMeta: finalMeta || {},
         });
       }
       this.setGuestCartRaw(raw);
@@ -275,14 +359,24 @@ export const HM = {
     } else {
       let raw = this.getGuestCartRaw();
       const product = this.products.find((p) => p.id === Number(productId));
+      const variant = product
+        ? this.resolveProductVariant(product, { packSize })
+        : null;
+      const maxStock = variant
+        ? Number(variant.stock)
+        : product
+        ? Number(product.stock)
+        : 99;
       if (qty <= 0) {
         raw = raw.filter(
           (i) => !(Number(i.productId) === Number(productId) && i.packSize === packSize)
         );
       } else {
-        if (product && qty > product.stock) {
+        if (product && qty > maxStock) {
           throw new Error(
-            `Only ${product.stock} unit(s) of ${product.name} are available.`
+            `Only ${maxStock} unit(s) of ${product.name}${
+              variant ? ` (${variant.label})` : ''
+            } are available.`
           );
         }
         const item = raw.find(
@@ -567,16 +661,16 @@ export const HM = {
       .map(
         (item) => `
         <div class="hm-cart-item" data-cart-product="${item.productId}" data-cart-pack="${item.packSize}">
-          <a href="/products/${item.slug}">
+          <a href="${item.productUrl || `/products/${item.slug}`}">
             <img class="hm-cart-item-img" src="${item.image}" alt="${item.name}" />
           </a>
           <div>
             <div class="hm-cart-item-top">
-              <a href="/products/${item.slug}" class="hm-cart-item-name">${item.name}</a>
+              <a href="${item.productUrl || `/products/${item.slug}`}" class="hm-cart-item-name">${item.name}</a>
               <strong>${this.formatMoney(item.subtotal)}</strong>
             </div>
             <div class="hm-cart-item-meta">
-              Pack: <strong>${item.packSize}</strong> · ${this.formatMoney(item.unitPrice)} each
+              Size: <strong>${item.packSize}</strong> · ${this.formatMoney(item.unitPrice)} each
             </div>
             <div class="hm-cart-item-bottom">
               <div class="hm-mini-qty">
@@ -692,6 +786,12 @@ export const HM = {
     const catalogGrid = document.getElementById('ed-catalog-grid');
     if (catalogGrid) {
       const existingSlugs = new Set();
+      const kodaguHoneys = this.products.filter(
+        (p) =>
+          String(p.category || '').toLowerCase() === 'honey' &&
+          p.hasVariants &&
+          p.isVisible !== false
+      );
 
       // Update existing cards and hide archived ones
       catalogGrid.querySelectorAll('.ed-product-card').forEach((card) => {
@@ -699,6 +799,39 @@ export const HM = {
         const slug = idAttr.startsWith('card-')
           ? idAttr.slice('card-'.length)
           : (card.getAttribute('href') || '').split('/').pop();
+
+        // Special collection gateway card for Honey (/shop/honey)
+        if (slug === 'honey' && kodaguHoneys.length > 0) {
+          existingSlugs.add('honey');
+          card.setAttribute('href', '/shop/honey');
+          const descEl = card.querySelector('.ed-card-desc');
+          if (descEl) {
+            descEl.textContent =
+              'Five seasonal harvests from the forests of Kodagu — Bitter, Coffee, Divine Abhishekam, Jamun and Multi Flora.';
+          }
+          const tagEl = card.querySelector('.ed-card-recipe-tag');
+          if (tagEl) tagEl.textContent = `${kodaguHoneys.length} Kodagu varieties`;
+          const ctaEl = card.querySelector('.ed-card-cta');
+          if (ctaEl) {
+            ctaEl.innerHTML = 'Explore Honey Collection <span class="arrow" aria-hidden="true">↗</span>';
+          }
+          const minPrice = Math.min(...kodaguHoneys.map((h) => Number(h.price)));
+          const bodyEl = card.querySelector('.ed-card-body');
+          if (bodyEl && !bodyEl.querySelector('.ed-card-price-row')) {
+            const priceRow = document.createElement('div');
+            priceRow.className = 'ed-card-price-row';
+            bodyEl.insertBefore(priceRow, ctaEl);
+          }
+          const priceRow = card.querySelector('.ed-card-price-row');
+          if (priceRow) {
+            priceRow.innerHTML = `
+              <span>From ${this.formatMoney(minPrice)}</span>
+              <span class="hm-stock-pill in-stock">${kodaguHoneys.length} Harvests</span>
+            `;
+          }
+          return;
+        }
+
         const product = this.products.find((p) => p.slug === slug);
         if (!product) {
           card.style.display = 'none';
@@ -739,9 +872,17 @@ export const HM = {
         }
       });
 
-      // Append any newly added products from Admin Portal
+      // Append any newly added non-Honey products from Admin Portal
+      // (Honey collection varieties live cleanly inside /shop/honey)
       for (const product of this.products) {
         if (existingSlugs.has(product.slug)) continue;
+        if (
+          String(product.category || '').toLowerCase() === 'honey' &&
+          product.hasVariants
+        ) {
+          continue;
+        }
+        if (product.isVisible === false) continue;
         const card = document.createElement('a');
         card.href = `/product?product=${encodeURIComponent(product.slug)}`;
         card.className = 'ed-product-card';

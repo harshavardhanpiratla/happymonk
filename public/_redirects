@@ -1,6 +1,8 @@
 /our-story /our-story.html 200
 /shop /shop.html 200
 /shop-the-range /shop.html 200
+/shop/honey /honey-collection.html 200
+/shop/honey/:slug /honey-product.html 200
 /coffee-finder /coffee-finder.html 200
 /products/:slug /products/:slug.html 200
 /pure-coffee /products/pure-coffee.html 200

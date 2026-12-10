@@ -269,15 +269,17 @@ function initCartPage() {
               .map(
                 (item) => `
               <div class="hm-cart-item" style="grid-template-columns: 96px 1fr; padding: 22px 0;">
-                <a href="/products/${item.slug}">
+                <a href="${item.productUrl || `/products/${item.slug}`}">
                   <img class="hm-cart-item-img" style="width:96px;height:96px;" src="${item.image}" alt="${item.name}" />
                 </a>
                 <div>
                   <div class="hm-cart-item-top">
                     <div>
-                      <a href="/products/${item.slug}" class="hm-cart-item-name" style="font-size:24px;">${item.name}</a>
+                      <a href="${item.productUrl || `/products/${item.slug}`}" class="hm-cart-item-name" style="font-size:24px;">${item.name}</a>
                       <div class="hm-cart-item-meta" style="font-size:13.5px;">
-                        Pack Size: <strong>${item.packSize}</strong> · Unit Price: <strong>${HM.formatMoney(item.unitPrice)}</strong>
+                        Size: <strong>${item.packSize}</strong> · Unit Price: <strong>${HM.formatMoney(item.unitPrice)}</strong>${
+                          item.sku ? ` · SKU: <span>${item.sku}</span>` : ''
+                        }
                       </div>
                     </div>
                     <strong style="font-size:17px;">${HM.formatMoney(item.subtotal)}</strong>

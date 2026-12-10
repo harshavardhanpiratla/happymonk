@@ -27,6 +27,7 @@ const CLEAN_ROUTE_MAP = {
   '/our-story': 'our-story.html',
   '/shop': 'shop.html',
   '/shop-the-range': 'shop.html',
+  '/shop/honey': 'honey-collection.html',
   '/coffee-finder': 'coffee-finder.html',
   '/product': 'product.html',
   '/signin': 'signin.html',
@@ -50,6 +51,13 @@ function findStaticFile(pathname) {
     for (const base of [DIST_DIR, ROOT, PUBLIC_DIR]) {
       const candidate = resolve(base, rel);
       if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    }
+  }
+
+  if (clean.startsWith('/shop/honey/')) {
+    for (const base of [DIST_DIR, ROOT]) {
+      const honeyPdp = resolve(base, 'honey-product.html');
+      if (existsSync(honeyPdp) && statSync(honeyPdp).isFile()) return honeyPdp;
     }
   }
 

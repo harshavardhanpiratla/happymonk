@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 840" width="800" height="840" role="img" aria-label="Happy Monk COFFEE HONEY 100 g packaging concept">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FAF9F6" />
+      <stop offset="68%" stop-color="#F3F0E8" />
+      <stop offset="100%" stop-color="#EAE5DA" />
+    </linearGradient>
+    <linearGradient id="honeyFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F4C96A" />
+      <stop offset="48%" stop-color="#D8962C" />
+      <stop offset="100%" stop-color="#9D620E" />
+    </linearGradient>
+    <linearGradient id="lidGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1E1E1E" />
+      <stop offset="22%" stop-color="#353535" />
+      <stop offset="50%" stop-color="#141414" />
+      <stop offset="82%" stop-color="#272727" />
+      <stop offset="100%" stop-color="#0B0B0B" />
+    </linearGradient>
+    <linearGradient id="glassShine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="14%" stop-color="#FFFFFF" stop-opacity="0.06" />
+      <stop offset="86%" stop-color="#000000" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22" />
+    </linearGradient>
+    <radialGradient id="floorShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1A150E" stop-opacity="0.26" />
+      <stop offset="65%" stop-color="#1A150E" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#1A150E" stop-opacity="0" />
+    </radialGradient>
+    <clipPath id="logoClip">
+      <circle cx="400" cy="426" r="28" />
+    </clipPath>
+    <filter id="labelShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.18" />
+    </filter>
+  </defs>
+
+  <!-- Editorial studio backdrop -->
+  <rect width="800" height="840" fill="url(#bgGrad)" />
+  <line x1="0" y1="676" x2="800" y2="676" stroke="#DDD7CB" stroke-width="1" />
+
+  <!-- Ground shadow -->
+  <ellipse cx="400" cy="700" rx="183.68" ry="24" fill="url(#floorShadow)" />
+
+  <!-- Glass jar silhouette (outer wall) -->
+  <path d="
+    M 290 310
+    L 510 310
+    L 510 326
+    Q 564 334 564 374
+    L 564 656
+    Q 564 686 530 686
+    L 270 686
+    Q 236 686 236 656
+    L 236 374
+    Q 236 334 290 326
+    Z
+  " fill="#EFECE6" stroke="#C8C2B6" stroke-width="2" />
+
+  <!-- Inner honey volume -->
+  <path d="
+    M 246 362
+    Q 250 342 304 330
+    L 496 330
+    Q 550 342 554 362
+    L 554 662
+    Q 554 678 530 678
+    L 270 678
+    Q 246 678 246 662
+    Z
+  " fill="url(#honeyFill)" />
+
+  <!-- Subtle golden top meniscus glow -->
+  <ellipse cx="400" cy="350" rx="137.76" ry="10" fill="#FFE6A3" fill-opacity="0.34" />
+
+  <!-- Thick glass base refraction -->
+  <path d="
+    M 250 662
+    Q 400 674 550 662
+    L 546 680
+    Q 400 688 254 680
+    Z
+  " fill="#FFFFFF" fill-opacity="0.32" />
+
+  <!-- Glass cylindrical lighting overlay -->
+  <path d="
+    M 290 312
+    L 510 312
+    L 510 326
+    Q 564 334 564 374
+    L 564 656
+    Q 564 686 530 686
+    L 270 686
+    Q 236 686 236 656
+    L 236 374
+    Q 236 334 290 326
+    Z
+  " fill="url(#glassShine)" />
+
+  <!-- Specular vertical glass highlights -->
+  <rect x="254" y="368" width="16" height="278" rx="8" fill="#FFFFFF" fill-opacity="0.28" />
+  <rect x="276" y="374" width="5" height="264" rx="2.5" fill="#FFFFFF" fill-opacity="0.16" />
+  <rect x="538" y="372" width="8" height="270" rx="4" fill="#FFFFFF" fill-opacity="0.14" />
+
+  <!-- Matte Black Lug Lid -->
+  <rect x="272" y="248" width="256" height="64" rx="12" fill="url(#lidGrad)" />
+  <rect x="276" y="252" width="248" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.10" />
+  <line x1="284" y1="300" x2="516" y2="300" stroke="#3F3F3F" stroke-width="1.5" />
+  <rect x="282" y="308" width="236" height="6" rx="2" fill="#080808" />
+
+  <!-- Happy Monk Editorial White Front Label -->
+  <g filter="url(#labelShadow)">
+    <rect x="262" y="382" width="276" height="268" rx="2" fill="#FFFFFF" />
+    <rect x="270" y="390" width="260" height="252" fill="none" stroke="#111111" stroke-width="1.2" />
+
+    <!-- Subtle warm amber top accent rule -->
+    <rect x="270" y="390" width="260" height="3" fill="#B87B1E" />
+
+    <!-- Official Happy Monk circular portrait logo -->
+    <circle cx="400" cy="426" r="30" fill="#000000" />
+    <image href="data:image/png;base64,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" x="372" y="398" width="56" height="56" clip-path="url(#logoClip)" preserveAspectRatio="xMidYMid slice" />
+
+    <!-- Product Name -->
+    
+      <text x="400" y="488" text-anchor="middle" font-family="'DM Serif Display', Georgia, serif" font-size="28" letter-spacing="1.4" fill="#0B0B0B">COFFEE</text>
+      <text x="400" y="517" text-anchor="middle" font-family="'DM Serif Display', Georgia, serif" font-size="28" letter-spacing="1.4" fill="#0B0B0B">HONEY</text>
+    
+
+    <!-- Subtle Honey Dipper Divider -->
+    <line x1="298" y1="528" x2="380" y2="528" stroke="#D4CFC5" stroke-width="1" />
+    <circle cx="400" cy="528" r="3.5" fill="#B87B1E" />
+    <line x1="420" y1="528" x2="502" y2="528" stroke="#D4CFC5" stroke-width="1" />
+
+    <!-- Subtitle -->
+    <text x="400" y="546" text-anchor="middle" font-family="'Inter', Arial, sans-serif" font-size="10" letter-spacing="1.2" fill="#444444">Single-Blossom · Raw · Unfiltered</text>
+
+    <!-- Net Qty -->
+    <text x="400" y="592" text-anchor="middle" font-family="'Inter', Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#111111">NET WT. 100 G</text>
+
+    <!-- Black Footer Ribbon on Label -->
+    <rect x="270" y="608" width="260" height="34" fill="#111111" />
+    <text x="400" y="629" text-anchor="middle" font-family="'Inter', Arial, sans-serif" font-size="8.8" font-weight="600" letter-spacing="1.8" fill="#FFFFFF">FROM THE FORESTS OF KODAGU</text>
+  </g>
+
+  <!-- Subtle Concept Mark in Corner -->
+  <text x="772" y="814" text-anchor="end" font-family="'Inter', Arial, sans-serif" font-size="10" letter-spacing="1.4" fill="#8A857C">PACKAGING CONCEPT · 100 G</text>
+</svg>

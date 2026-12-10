@@ -880,23 +880,82 @@ async function initAdminDashboardApp() {
   }
 
   /* ----------------------------------------------------------------
-     SECTION 3: PRODUCT MANAGEMENT
+     SECTION 3: PRODUCT MANAGEMENT (WITH PER-VARIANT & IMAGE UPLOAD)
      ---------------------------------------------------------------- */
+  let productCategoryFilter = 'All';
+
+  async function uploadAdminImageFile(file) {
+    return new Promise((resolveUrl, rejectUrl) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await adminApi('/api/admin/upload-image', {
+            method: 'POST',
+            body: JSON.stringify({
+              filename: file.name || 'product-image.png',
+              dataUrl: reader.result,
+            }),
+          });
+          resolveUrl(res.url);
+        } catch (err) {
+          rejectUrl(err);
+        }
+      };
+      reader.onerror = () => rejectUrl(new Error('Failed to read image file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function formatProductPriceCell(p) {
+    if (Array.isArray(p.variants) && p.variants.length > 0) {
+      const prices = p.variants.map((v) => Number(v.price));
+      const min = Math.min(...prices);
+      const max = Math.max(...prices);
+      return min === max
+        ? `<strong>${formatMoney(min)}</strong>`
+        : `<strong>${formatMoney(min)} – ${formatMoney(max)}</strong>`;
+    }
+    return `<strong>${formatMoney(p.price)}</strong>`;
+  }
+
   async function renderProductsSection() {
     sectionTitleEl.textContent = 'Product Management';
     const res = await adminApi('/api/admin/products');
     productsList = res.products || [];
 
+    const categories = [
+      'All',
+      ...Array.from(new Set(productsList.map((p) => p.category).filter(Boolean))),
+    ];
+    const filtered =
+      productCategoryFilter === 'All'
+        ? productsList
+        : productsList.filter((p) => p.category === productCategoryFilter);
+
     contentEl.innerHTML = `
       <div class="hm-table-card">
         <div class="hm-table-header">
           <div>
-            <h2 class="hm-table-title">Storefront Products (${productsList.length})</h2>
-            <p style="font-size:13px;color:#555;margin-top:4px;">Any price, stock, pack size, or description change automatically updates the live Happy Monk website.</p>
+            <h2 class="hm-table-title">Storefront Products (${filtered.length})</h2>
+            <p style="font-size:13px;color:#555;margin-top:4px;">Manage products, CAD variant prices, size availability, images, and collection visibility. Changes publish immediately to the storefront.</p>
           </div>
           <button type="button" class="hm-btn-primary" id="hm-admin-add-product-btn" style="height:42px;min-width:170px;padding:0 18px;font-size:12px;">
             + Add New Product
           </button>
+        </div>
+
+        <div class="hm-filter-bar">
+          <div class="hm-filter-pills">
+            ${categories
+              .map(
+                (cat) => `
+              <button type="button" class="hm-filter-pill ${
+                productCategoryFilter === cat ? 'is-active' : ''
+              }" data-prod-cat="${cat}">${cat}</button>
+            `
+              )
+              .join('')}
+          </div>
         </div>
 
         <div class="hm-table-wrap">
@@ -907,33 +966,61 @@ async function initAdminDashboardApp() {
                 <th>Product</th>
                 <th>Category</th>
                 <th>Price (CAD)</th>
-                <th>Pack Sizes</th>
+                <th>Sizes / Variants</th>
                 <th>Stock</th>
-                <th>Units Sold</th>
+                <th>Visibility</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              ${productsList
-                .map(
-                  (p) => `
+              ${filtered
+                .map((p) => {
+                  const hasVars = Array.isArray(p.variants) && p.variants.length > 0;
+                  const routeLabel =
+                    p.category === 'Honey' && hasVars
+                      ? `/shop/honey/${p.slug}`
+                      : `/products/${p.slug}`;
+                  const varSummary = hasVars
+                    ? p.variants
+                        .map(
+                          (v) =>
+                            `<div style="font-size:12px;${
+                              v.isEnabled ? '' : 'color:#999;text-decoration:line-through;'
+                            }"><strong>${v.label}</strong>: ${formatMoney(v.price)} (${v.stock} in stock)</div>`
+                        )
+                        .join('')
+                    : (p.packSizes || []).join(', ');
+                  return `
                 <tr>
                   <td><strong>${p.number}</strong></td>
                   <td>
                     <div style="display:flex;align-items:center;gap:12px;">
-                      <img src="${p.image}" alt="${p.name}" style="width:48px;height:48px;object-fit:cover;border:1px solid #000;" />
+                      <img src="${p.image}" alt="${p.name}" style="width:48px;height:48px;object-fit:cover;border:1px solid #000;background:#f6f3ec;" />
                       <div>
                         <strong>${p.name}</strong>
-                        <div style="font-size:12px;color:#666;">/products/${p.slug}</div>
+                        <div style="font-size:11.5px;color:#666;">${routeLabel}</div>
                       </div>
                     </div>
                   </td>
-                  <td>${p.category}</td>
-                  <td><strong>${formatMoney(p.price)}</strong></td>
-                  <td>${(p.packSizes || []).join(', ')}</td>
+                  <td>
+                    <div><strong>${p.category}</strong></div>
+                    ${
+                      p.subCategory
+                        ? `<div style="font-size:11.5px;color:#666;">${p.subCategory}</div>`
+                        : ''
+                    }
+                  </td>
+                  <td>${formatProductPriceCell(p)}</td>
+                  <td>${varSummary}</td>
                   <td><strong>${p.stock}</strong></td>
-                  <td>${p.unitsSold || 0}</td>
+                  <td>
+                    <span class="hm-status-badge" style="background:${
+                      p.isVisible !== false ? '#f0fdf4' : '#f4f4f5'
+                    };color:${p.isVisible !== false ? '#166534' : '#52525b'};border-color:${
+                    p.isVisible !== false ? '#86efac' : '#d4d4d8'
+                  };">${p.isVisible !== false ? 'Visible' : 'Hidden'}</span>
+                  </td>
                   <td>${statusBadgeHtml(
                     p.availability === 'available' && p.stock > 0
                       ? 'Available'
@@ -941,19 +1028,28 @@ async function initAdminDashboardApp() {
                   )}</td>
                   <td>
                     <div style="display:flex;gap:8px;">
-                      <button type="button" class="hm-btn-secondary" style="height:32px;padding:0 12px;font-size:11px;" data-edit-prod="${p.id}">Edit</button>
+                      <button type="button" class="hm-btn-secondary" style="height:32px;padding:0 12px;font-size:11px;" data-edit-prod="${p.id}">Edit${
+                        hasVars ? ' & Variants' : ''
+                      }</button>
                       <button type="button" class="hm-btn-secondary" style="height:32px;padding:0 12px;font-size:11px;border-color:var(--hm-red);color:var(--hm-red);" data-del-prod="${p.id}">Archive</button>
                     </div>
                   </td>
                 </tr>
-              `
-                )
+              `;
+                })
                 .join('')}
             </tbody>
           </table>
         </div>
       </div>
     `;
+
+    contentEl.querySelectorAll('[data-prod-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        productCategoryFilter = btn.getAttribute('data-prod-cat');
+        renderProductsSection();
+      });
+    });
 
     document
       .getElementById('hm-admin-add-product-btn')
@@ -988,27 +1084,32 @@ async function initAdminDashboardApp() {
     const isEdit = Boolean(product);
     const p = product || {
       name: '',
-      category: 'Spices',
-      price: 16.0,
+      category: 'Honey',
+      subCategory: '',
+      price: 6.39,
       stock: 25,
       lowStockThreshold: 8,
-      packSizes: ['250g', '500g'],
-      image: '/img/spices.png',
+      packSizes: ['250 g'],
+      variants: [],
+      image: '/img/honey.png',
       description: '',
       kitchenCopy: '',
       recipeHeading: '',
       recipeCopy: '',
       availability: 'available',
+      isVisible: true,
       supplier: 'Happy Monk Certified Grower',
       certificateType: 'Purity & Lab Quality Assay',
       issuingBody: 'CFIA / Accredited Lab',
       certificateNumber: `HM-${Date.now().toString().slice(-4)}`,
     };
+    const variants = Array.isArray(p.variants) ? p.variants : [];
+    const hasVariants = variants.length > 0;
 
     const modalWrap = document.createElement('div');
     modalWrap.className = 'hm-modal-backdrop';
     modalWrap.innerHTML = `
-      <div class="hm-modal" role="dialog">
+      <div class="hm-modal" role="dialog" style="max-width:860px;">
         <div class="hm-modal-head">
           <h2 class="hm-modal-title">${isEdit ? `Edit ${p.name}` : 'Add New Product'}</h2>
           <button type="button" class="hm-cart-close" data-close-modal>✕</button>
@@ -1028,46 +1129,158 @@ async function initAdminDashboardApp() {
 
             <div class="hm-form-row-2">
               <div class="hm-form-group">
-                <label class="hm-label">Price (CAD) *</label>
-                <input type="number" step="0.01" min="0" id="pm-price" class="hm-input" required value="${p.price}" />
+                <label class="hm-label">Sub-Category / Harvest Tag</label>
+                <input type="text" id="pm-subcat" class="hm-input" value="${p.subCategory || ''}" placeholder="e.g. Taste & Treat, Abhishekam, Daily Wellness" />
               </div>
               <div class="hm-form-group">
-                <label class="hm-label">Pack Sizes (comma-separated) *</label>
-                <input type="text" id="pm-packs" class="hm-input" required value="${(p.packSizes || ['250g']).join(', ')}" placeholder="250g, 500g" />
+                <label class="hm-label">Collection Page Visibility</label>
+                <select id="pm-visible" class="hm-select">
+                  <option value="1" ${p.isVisible !== false ? 'selected' : ''}>Visible on Storefront / Collection Page</option>
+                  <option value="0" ${p.isVisible === false ? 'selected' : ''}>Hidden from Collection Page</option>
+                </select>
               </div>
             </div>
 
             <div class="hm-form-row-2">
               <div class="hm-form-group">
-                <label class="hm-label">Stock Quantity *</label>
-                <input type="number" min="0" id="pm-stock" class="hm-input" required value="${p.stock}" />
+                <label class="hm-label">${hasVariants ? 'Starting Price (CAD — synced from variants)' : 'Price (CAD) *'}</label>
+                <input type="number" step="0.01" min="0" id="pm-price" class="hm-input" required value="${p.price}" ${hasVariants ? 'readonly style="background:#f5f5f5;"' : ''} />
               </div>
               <div class="hm-form-group">
                 <label class="hm-label">Availability Status</label>
                 <select id="pm-avail" class="hm-select">
                   <option value="available" ${p.availability === 'available' ? 'selected' : ''}>Available (In Stock)</option>
-                  <option value="out_of_stock" ${p.availability === 'out_of_stock' ? 'selected' : ''}>Out of Stock</option>
+                  <option value="out_of_stock" ${p.availability === 'out_of_stock' ? 'selected' : ''}>Unavailable / Out of Stock</option>
                 </select>
               </div>
             </div>
 
+            ${
+              !hasVariants
+                ? `
+                  <div class="hm-form-row-2">
+                    <div class="hm-form-group">
+                      <label class="hm-label">Pack Sizes (comma-separated) *</label>
+                      <input type="text" id="pm-packs" class="hm-input" required value="${(p.packSizes || ['250g']).join(', ')}" placeholder="250g, 500g" />
+                    </div>
+                    <div class="hm-form-group">
+                      <label class="hm-label">Stock Quantity *</label>
+                      <input type="number" min="0" id="pm-stock" class="hm-input" required value="${p.stock}" />
+                    </div>
+                  </div>
+                `
+                : `<input type="hidden" id="pm-packs" value="${(p.packSizes || []).join(', ')}" /><input type="hidden" id="pm-stock" value="${p.stock}" />`
+            }
+
             <div class="hm-form-group">
-              <label class="hm-label">Product Image Path or URL *</label>
-              <input type="text" id="pm-image" class="hm-input" required value="${p.image}" placeholder="/img/coffee.png" />
+              <label class="hm-label">Primary Product Image Path / Upload *</label>
+              <div style="display:flex;gap:10px;align-items:center;">
+                <img id="pm-image-preview" src="${p.image}" alt="" style="width:46px;height:46px;object-fit:cover;border:1px solid #000;background:#f6f3ec;flex-shrink:0;" />
+                <input type="text" id="pm-image" class="hm-input" required value="${p.image}" placeholder="/img/honey/..." />
+                <label class="hm-btn-secondary" style="height:42px;padding:0 14px;display:inline-flex;align-items:center;cursor:pointer;white-space:nowrap;font-size:11px;">
+                  Upload Image
+                  <input type="file" id="pm-image-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="display:none;" />
+                </label>
+              </div>
             </div>
 
             <div class="hm-form-group">
-              <label class="hm-label">From Happy Monk's Kitchen Story / Description</label>
-              <textarea id="pm-kitchen" class="hm-textarea">${p.kitchenCopy || p.description || ''}</textarea>
+              <label class="hm-label">Product Description (Editable Storefront Copy)</label>
+              <textarea id="pm-kitchen" class="hm-textarea">${p.description || p.kitchenCopy || ''}</textarea>
             </div>
+
+            ${
+              isEdit
+                ? `
+                  <div style="border:2px solid #000;padding:16px;margin:20px 0;background:#faf9f6;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                      <div>
+                        <div class="hm-label" style="margin:0;">Purchasable Size Variants (CAD Price, Stock &amp; Status)</div>
+                        <div style="font-size:12px;color:#555;">Each weight is an independent purchasable variant with its own CAD price, inventory, image, and active toggle.</div>
+                      </div>
+                    </div>
+
+                    <div class="hm-table-wrap" style="border:1px solid #d4d4d8;background:#fff;margin-bottom:14px;">
+                      <table class="hm-table" style="font-size:12.5px;">
+                        <thead>
+                          <tr>
+                            <th>SKU</th>
+                            <th>Size / Weight</th>
+                            <th>Price (CAD)</th>
+                            <th>Stock</th>
+                            <th>Image URL / Upload</th>
+                            <th>Active</th>
+                          </tr>
+                        </thead>
+                        <tbody id="pm-variants-tbody">
+                          ${
+                            variants.length === 0
+                              ? `<tr><td colspan="6" style="text-align:center;color:#666;padding:16px;">No separate size variants yet. Add one below if sizes have distinct CAD prices.</td></tr>`
+                              : variants
+                                  .map(
+                                    (v) => `
+                                <tr data-variant-row="${v.id}">
+                                  <td style="font-family:monospace;font-size:11px;">${v.sku}</td>
+                                  <td><input type="text" class="hm-input" style="height:32px;min-width:80px;" data-v-label value="${v.label}" /></td>
+                                  <td><input type="number" step="0.01" min="0" class="hm-input" style="height:32px;width:92px;" data-v-price value="${v.price}" /></td>
+                                  <td><input type="number" min="0" class="hm-input" style="height:32px;width:76px;" data-v-stock value="${v.stock}" /></td>
+                                  <td>
+                                    <div style="display:flex;gap:6px;align-items:center;">
+                                      <input type="text" class="hm-input" style="height:32px;min-width:140px;font-size:11.5px;" data-v-image value="${v.image || p.image}" />
+                                      <label class="hm-btn-secondary" style="height:32px;padding:0 8px;display:inline-flex;align-items:center;cursor:pointer;font-size:10px;white-space:nowrap;">
+                                        Upload
+                                        <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-v-upload="${v.id}" style="display:none;" />
+                                      </label>
+                                    </div>
+                                    ${
+                                      v.imageStatus
+                                        ? `<div style="font-size:10.5px;color:#8a5a14;margin-top:3px;">${v.imageStatus}</div>`
+                                        : ''
+                                    }
+                                  </td>
+                                  <td style="text-align:center;">
+                                    <input type="checkbox" data-v-enabled ${v.isEnabled ? 'checked' : ''} style="width:18px;height:18px;cursor:pointer;" />
+                                  </td>
+                                </tr>
+                              `
+                                  )
+                                  .join('')
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:8px;align-items:end;border-top:1px solid #d4d4d8;padding-top:12px;">
+                      <div>
+                        <label class="hm-label" style="font-size:10px;">New Size Label</label>
+                        <input type="text" id="pm-new-v-label" class="hm-input" style="height:34px;" placeholder="e.g. 500 g" />
+                      </div>
+                      <div>
+                        <label class="hm-label" style="font-size:10px;">Weight (g)</label>
+                        <input type="number" id="pm-new-v-weight" class="hm-input" style="height:34px;" placeholder="500" />
+                      </div>
+                      <div>
+                        <label class="hm-label" style="font-size:10px;">Price (CAD)</label>
+                        <input type="number" step="0.01" min="0" id="pm-new-v-price" class="hm-input" style="height:34px;" placeholder="14.50" />
+                      </div>
+                      <div>
+                        <label class="hm-label" style="font-size:10px;">Stock</label>
+                        <input type="number" min="0" id="pm-new-v-stock" class="hm-input" style="height:34px;" value="20" />
+                      </div>
+                      <button type="button" class="hm-btn-secondary" id="pm-add-variant-btn" style="height:34px;padding:0 12px;font-size:11px;">+ Add Variant</button>
+                    </div>
+                  </div>
+                `
+                : ''
+            }
 
             <div class="hm-form-row-2">
               <div class="hm-form-group">
-                <label class="hm-label">Dish / Recipe Heading</label>
+                <label class="hm-label">Dish / Pairing Heading</label>
                 <input type="text" id="pm-recipe-head" class="hm-input" value="${p.recipeHeading || ''}" placeholder="e.g. South Indian filter coffee" />
               </div>
               <div class="hm-form-group">
-                <label class="hm-label">Dish / Recipe Note</label>
+                <label class="hm-label">Dish / Pairing Note</label>
                 <input type="text" id="pm-recipe-copy" class="hm-input" value="${p.recipeCopy || ''}" />
               </div>
             </div>
@@ -1099,7 +1312,7 @@ async function initAdminDashboardApp() {
             <div style="display:flex;justify-content:flex-end;gap:12px;margin-top:16px;">
               <button type="button" class="hm-btn-secondary" data-close-modal>Cancel</button>
               <button type="submit" class="hm-btn-primary" id="pm-save-btn">
-                ${isEdit ? 'Save Product Changes' : 'Create Product'}
+                ${isEdit ? 'Save Product & Variants' : 'Create Product'}
               </button>
             </div>
           </form>
@@ -1112,13 +1325,104 @@ async function initAdminDashboardApp() {
       b.addEventListener('click', () => modalWrap.remove());
     });
 
+    // Primary image upload handler
+    const mainFileIn = modalWrap.querySelector('#pm-image-file');
+    const mainImgIn = modalWrap.querySelector('#pm-image');
+    const mainPreview = modalWrap.querySelector('#pm-image-preview');
+    if (mainFileIn && mainImgIn) {
+      mainFileIn.addEventListener('change', async () => {
+        const file = mainFileIn.files && mainFileIn.files[0];
+        if (!file) return;
+        try {
+          const url = await uploadAdminImageFile(file);
+          mainImgIn.value = url;
+          if (mainPreview) mainPreview.src = url;
+        } catch (err) {
+          window.alert(err.message);
+        }
+      });
+    }
+
+    // Per-variant image upload handlers
+    modalWrap.querySelectorAll('[data-v-upload]').forEach((input) => {
+      input.addEventListener('change', async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const row = input.closest('[data-variant-row]');
+        const urlIn = row ? row.querySelector('[data-v-image]') : null;
+        try {
+          const url = await uploadAdminImageFile(file);
+          if (urlIn) urlIn.value = url;
+        } catch (err) {
+          window.alert(err.message);
+        }
+      });
+    });
+
+    // Add new variant button handler
+    const addVarBtn = modalWrap.querySelector('#pm-add-variant-btn');
+    if (addVarBtn && isEdit) {
+      addVarBtn.addEventListener('click', async () => {
+        const label = modalWrap.querySelector('#pm-new-v-label').value.trim();
+        const weightG = parseInt(modalWrap.querySelector('#pm-new-v-weight').value, 10) || 0;
+        const price = Number(modalWrap.querySelector('#pm-new-v-price').value);
+        const stock = parseInt(modalWrap.querySelector('#pm-new-v-stock').value, 10) || 0;
+        if (!label || Number.isNaN(price) || price < 0) {
+          window.alert('Please enter a valid Size Label and CAD Price.');
+          return;
+        }
+        addVarBtn.disabled = true;
+        try {
+          const created = await adminApi(`/api/admin/products/${p.id}/variants`, {
+            method: 'POST',
+            body: JSON.stringify({
+              label,
+              weightG,
+              price,
+              stock,
+              image: mainImgIn ? mainImgIn.value.trim() : p.image,
+            }),
+          });
+          modalWrap.remove();
+          await renderProductsSection();
+          if (created.product) openProductModal(created.product);
+        } catch (err) {
+          window.alert(err.message);
+          addVarBtn.disabled = false;
+        }
+      });
+    }
+
     modalWrap
       .querySelector('#hm-prod-modal-form')
       .addEventListener('submit', async (e) => {
         e.preventDefault();
+        const variantUpdates = [];
+        modalWrap.querySelectorAll('[data-variant-row]').forEach((tr) => {
+          const vId = Number(tr.getAttribute('data-variant-row'));
+          const orig = variants.find((v) => v.id === vId);
+          const nextImg = tr.querySelector('[data-v-image]').value.trim();
+          const imgChanged = orig && nextImg !== orig.image;
+          variantUpdates.push({
+            id: vId,
+            label: tr.querySelector('[data-v-label]').value.trim(),
+            price: Number(tr.querySelector('[data-v-price]').value),
+            stock: parseInt(tr.querySelector('[data-v-stock]').value, 10) || 0,
+            image: nextImg,
+            imageStatus: imgChanged
+              ? 'Uploaded via Admin Portal'
+              : orig
+              ? orig.imageStatus
+              : '',
+            isEnabled: tr.querySelector('[data-v-enabled]').checked,
+          });
+        });
+
         const payload = {
           name: modalWrap.querySelector('#pm-name').value.trim(),
           category: modalWrap.querySelector('#pm-category').value.trim(),
+          subCategory: modalWrap.querySelector('#pm-subcat').value.trim(),
+          isVisible: modalWrap.querySelector('#pm-visible').value === '1',
           price: Number(modalWrap.querySelector('#pm-price').value),
           packSizes: modalWrap
             .querySelector('#pm-packs')
@@ -1136,6 +1440,7 @@ async function initAdminDashboardApp() {
           certificateType: modalWrap.querySelector('#pm-cert-type').value.trim(),
           issuingBody: modalWrap.querySelector('#pm-issuing').value.trim(),
           certificateNumber: modalWrap.querySelector('#pm-cert-num').value.trim(),
+          ...(variantUpdates.length > 0 ? { variants: variantUpdates } : {}),
         };
 
         try {
@@ -1356,8 +1661,42 @@ async function initAdminDashboardApp() {
             </thead>
             <tbody>
               ${inventoryList
-                .map(
-                  (item) => `
+                .map((item) => {
+                  const hasVars =
+                    Array.isArray(item.variants) && item.variants.length > 0;
+                  if (hasVars) {
+                    return item.variants
+                      .map(
+                        (v) => `
+                      <tr>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:12px;">
+                            <img src="${v.image || item.image}" alt="${item.name}" style="width:42px;height:42px;object-fit:cover;border:1px solid #000;background:#f6f3ec;" />
+                            <div>
+                              <strong>${item.name} — ${v.label}</strong>
+                              <div style="font-size:11px;color:#666;font-family:monospace;">${v.sku} · ${formatMoney(v.price)}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>${item.category}</td>
+                        <td><strong style="font-size:17px;">${v.stock}</strong> units</td>
+                        <td>${statusBadgeHtml(v.stockStatus)}</td>
+                        <td><strong>${v.unitsSold || 0}</strong></td>
+                        <td>≤ ${v.lowStockThreshold} units</td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:8px;">
+                            <input type="number" min="0" class="hm-input" style="width:88px;height:34px;" value="${v.stock}" data-var-inv-input="${v.id}" />
+                            <button type="button" class="hm-btn-primary" style="height:34px;min-width:86px;padding:0 12px;font-size:11px;" data-var-inv-save="${v.id}">
+                              Save Stock
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    `
+                      )
+                      .join('');
+                  }
+                  return `
                 <tr>
                   <td>
                     <div style="display:flex;align-items:center;gap:12px;">
@@ -1379,8 +1718,8 @@ async function initAdminDashboardApp() {
                     </div>
                   </td>
                 </tr>
-              `
-                )
+              `;
+                })
                 .join('')}
             </tbody>
           </table>
@@ -1397,6 +1736,27 @@ async function initAdminDashboardApp() {
         btn.textContent = 'Saving...';
         try {
           await adminApi(`/api/admin/inventory/${id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ stock: newStock }),
+          });
+          renderInventorySection();
+        } catch (err) {
+          window.alert(err.message);
+          btn.disabled = false;
+          btn.textContent = 'Save Stock';
+        }
+      });
+    });
+
+    contentEl.querySelectorAll('[data-var-inv-save]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const vId = Number(btn.getAttribute('data-var-inv-save'));
+        const input = contentEl.querySelector(`[data-var-inv-input="${vId}"]`);
+        const newStock = Math.max(0, parseInt(input.value, 10) || 0);
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+        try {
+          await adminApi(`/api/admin/variants/${vId}`, {
             method: 'PATCH',
             body: JSON.stringify({ stock: newStock }),
           });

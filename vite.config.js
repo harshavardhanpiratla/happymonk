@@ -11,10 +11,19 @@ const PRODUCT_SLUGS = new Set([
   'puja-ghee',
 ]);
 
+const HONEY_SLUGS = new Set([
+  'bitter-honey',
+  'coffee-honey',
+  'divine-abhishekam-honey',
+  'jamun-honey',
+  'kodagu-multiflora-honey',
+]);
+
 const PAGE_REWRITES = {
   '/our-story': '/our-story.html',
   '/shop': '/shop.html',
   '/shop-the-range': '/shop.html',
+  '/shop/honey': '/honey-collection.html',
   '/coffee-finder': '/coffee-finder.html',
   '/signin': '/signin.html',
   '/login': '/signin.html',
@@ -43,6 +52,8 @@ function cleanUrlAndApiPlugin() {
 
       if (PAGE_REWRITES[pathname]) {
         req.url = `${PAGE_REWRITES[pathname]}${qs}`;
+      } else if (pathname.startsWith('/shop/honey/')) {
+        req.url = `/honey-product.html${qs}`;
       } else if (pathname.startsWith('/products/')) {
         const slug = pathname.slice('/products/'.length).replace(/\.html$/i, '');
         if (PRODUCT_SLUGS.has(slug)) {
@@ -74,7 +85,12 @@ function cleanUrlAndApiPlugin() {
         ['our-story.html', 'our-story/index.html'],
         ['shop.html', 'shop/index.html'],
         ['shop.html', 'shop-the-range/index.html'],
+        ['honey-collection.html', 'shop/honey/index.html'],
         ['coffee-finder.html', 'coffee-finder/index.html'],
+        ...[...HONEY_SLUGS].map((slug) => [
+          'honey-product.html',
+          `shop/honey/${slug}/index.html`,
+        ]),
         ['signin.html', 'signin/index.html'],
         ['signup.html', 'signup/index.html'],
         ['account.html', 'account/index.html'],
@@ -110,6 +126,8 @@ export default defineConfig({
         main: resolve(import.meta.dirname, 'index.html'),
         ourStory: resolve(import.meta.dirname, 'our-story.html'),
         shop: resolve(import.meta.dirname, 'shop.html'),
+        honeyCollection: resolve(import.meta.dirname, 'honey-collection.html'),
+        honeyProduct: resolve(import.meta.dirname, 'honey-product.html'),
         coffeeFinder: resolve(import.meta.dirname, 'coffee-finder.html'),
         product: resolve(import.meta.dirname, 'product.html'),
         signin: resolve(import.meta.dirname, 'signin.html'),

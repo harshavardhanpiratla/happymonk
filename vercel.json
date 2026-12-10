@@ -6,6 +6,8 @@
     { "source": "/our-story", "destination": "/our-story.html" },
     { "source": "/shop", "destination": "/shop.html" },
     { "source": "/shop-the-range", "destination": "/shop.html" },
+    { "source": "/shop/honey", "destination": "/honey-collection.html" },
+    { "source": "/shop/honey/:slug", "destination": "/honey-product.html" },
     { "source": "/coffee-finder", "destination": "/coffee-finder.html" },
     { "source": "/signin", "destination": "/signin.html" },
     { "source": "/login", "destination": "/signin.html" },

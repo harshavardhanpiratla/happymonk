@@ -74,24 +74,6 @@ export const monkSVG = `
     <!-- Head (nods/bows for Namaste & tracks cursor) -->
     <g class="m-head">
       <image href="/img/mascot-base.jpg" x="0" y="0" width="412" height="678" clip-path="url(#hm-head-clip)" />
-      <!-- Blinking eyelids -->
-      <g class="m-eyes-open">
-        <g class="m-eye" style="transform: scaleY(0); transform-origin: 158px 176px;">
-          <rect x="136" y="166" width="44" height="22" rx="6" fill="#fff" />
-          <path d="M140 177 Q158 183 176 177" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round" />
-        </g>
-        <g class="m-eye" style="transform: scaleY(0); transform-origin: 236px 176px;">
-          <rect x="214" y="166" width="44" height="22" rx="6" fill="#fff" />
-          <path d="M218 177 Q236 183 254 177" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round" />
-        </g>
-      </g>
-      <!-- Happy smiling eyes during Namaste bow -->
-      <g class="m-eyes-happy" opacity="0">
-        <rect x="136" y="166" width="44" height="23" rx="6" fill="#fff" />
-        <rect x="214" y="166" width="44" height="23" rx="6" fill="#fff" />
-        <path d="M142 179 Q158 165 175 179" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round" />
-        <path d="M219 179 Q236 165 252 179" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round" />
-      </g>
     </g>
   </g>
 </svg>`;

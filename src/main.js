@@ -96,9 +96,6 @@ const R = {
   armR: $('.m-arm-r'),
   foreL: $('.m-fore-l'),
   foreR: $('.m-fore-r'),
-  eyesOpen: $('.m-eyes-open'),
-  eyesHappy: $('.m-eyes-happy'),
-  eyes: $$('.m-eye'),
 };
 gsap.set(R.head, { svgOrigin: '197 300' });
 gsap.set(R.armL, { svgOrigin: '140 322' });
@@ -106,7 +103,6 @@ gsap.set(R.armR, { svgOrigin: '254 322' });
 gsap.set(R.foreL, { svgOrigin: '118 396' });
 gsap.set(R.foreR, { svgOrigin: '276 396' });
 gsap.set(R.body, { svgOrigin: '197 640' });
-gsap.set(R.eyes, { scaleY: 0, svgOrigin: '197 176' });
 
 const POSE = {
   rest:    { aL: 8,  fL: 26,  aR: -8,  fR: -26 },
@@ -130,10 +126,8 @@ const doNamasteGreeting = (delay = 0) => {
   const g = gsap.timeline({ delay });
   addPose(g, 'welcome', 0, 0.45, 'power2.out');
   addPose(g, 'namaste', 0.45, 0.85, 'power3.inOut');
-  g.to(R.eyesHappy, { opacity: 1, duration: 0.25 }, 1.0)
-    .to(R.head, { rotation: 0, y: 8, scaleY: 0.985, duration: 0.5, ease: 'power2.inOut' }, 1.05)
-    .to(R.head, { y: 0, scaleY: 1, duration: 0.65, ease: 'power2.out' }, 1.6)
-    .to(R.eyesHappy, { opacity: 0, duration: 0.35 }, 2.3);
+  g.to(R.head, { rotation: 0, y: 8, scaleY: 0.985, duration: 0.5, ease: 'power2.inOut' }, 1.05)
+    .to(R.head, { y: 0, scaleY: 1, duration: 0.65, ease: 'power2.out' }, 1.6);
 };
 pose('rest').forEach(([el, v]) => gsap.set(el, v));
 
@@ -167,7 +161,6 @@ intro.addLabel('title')
 addPose(intro, 'welcome', 'monk+=0.35', 0.7, 'power2.out');
 addPose(intro, 'namaste', 'monk+=1.1', 0.95, 'power3.inOut');
 intro
-  .to(R.eyesHappy, { opacity: 1, duration: 0.25 }, 'monk+=1.75')
   .to(R.head, { rotation: 0, y: 8, scaleY: 0.985, duration: 0.55, ease: 'power2.inOut' }, 'monk+=1.75')
   .to(R.head, { y: 0, scaleY: 1, duration: 0.7, ease: 'power2.out' }, 'monk+=2.35')
   .addLabel('present', 'monk+=2.5')
@@ -228,16 +221,6 @@ if (reduced || returnFromStory) {
 function startIdle() {
   if (reduced) return;
   gsap.to(R.head, { y: -1.5, duration: 2.6, yoyo: true, repeat: -1, ease: 'sine.inOut' });
-  gsap.delayedCall(2.2, () => {
-    gsap.to(R.eyesHappy, { opacity: 0, duration: 0.35 });
-  });
-  const blink = () => {
-    gsap.timeline()
-      .to(R.eyes, { scaleY: 1, duration: 0.08, ease: 'power1.in' })
-      .to(R.eyes, { scaleY: 0, duration: 0.12, ease: 'power1.out' });
-    gsap.delayedCall(gsap.utils.random(2.8, 5.2), blink);
-  };
-  gsap.delayedCall(3.2, blink);
   if (window.matchMedia('(pointer: fine)').matches) {
     const rot = gsap.quickTo(R.head, 'rotation', { duration: 1.2, ease: 'power3.out' });
     window.addEventListener('mousemove', (e) => rot(gsap.utils.mapRange(0, window.innerWidth, -4, 4, e.clientX)));
